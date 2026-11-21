@@ -1,5 +1,6 @@
 // Cloudflare Worker config for online matches. Free plan: Durable Objects must use SQLite storage
-// (new_sqlite_classes). Deploy with `pnpm --filter @game/server deploy` after `wrangler login`.
+// (new_sqlite_classes). Deploy with `pnpm --filter @game/server run deploy` after `wrangler login`
+// or with CLOUDFLARE_API_TOKEN set. Live at https://strategy-game.aracon.workers.dev.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "strategy-game",

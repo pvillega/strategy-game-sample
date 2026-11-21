@@ -15,4 +15,4 @@ pnpm typecheck
 - `apps/web`: the Canvas client. At `/` it plays hot-seat and has a form to create an online match; at `/m/<matchId>#<seatToken>` it plays one seat of an online match. With `pnpm dev` the Vite server proxies `/api` to a running `wrangler dev`.
 - `apps/server`: the Worker and the `MatchRoom` Durable Object (SQLite storage, hibernating WebSockets, turn deadline by alarm). The room logic in `src/room.ts` has no Cloudflare types.
 
-Deploying needs a Cloudflare account: `pnpm --filter @game/server exec wrangler login`, then `pnpm --filter @game/server deploy`.
+Deployed at https://strategy-game.aracon.workers.dev. To redeploy: `pnpm --filter @game/server exec wrangler login` (or set `CLOUDFLARE_API_TOKEN`), then `pnpm --filter @game/server run deploy`.

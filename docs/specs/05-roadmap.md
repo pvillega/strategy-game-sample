@@ -25,7 +25,7 @@ Done means: the six worked examples in `03-data-tables.md` and the three distanc
 - [x] Server-rolled luck recorded in the log
 - [x] Turn deadline by alarm, auto end turn, forfeit after two misses
 - [x] Live and by-turn match types, whose-turn and time-left display, "Your turn" in the page title
-- [ ] Deployed to Cloudflare on the Free plan
+- [x] Deployed to Cloudflare on the Free plan (https://strategy-game.aracon.workers.dev)
 
 Done means: two people on different networks finish a match, including one of them closing the tab and coming back the next day. CPU time per command and commands per turn are measured and written into `04-multiplayer-architecture.md`.
 
