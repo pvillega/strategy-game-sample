@@ -86,6 +86,8 @@ export type ServerMessage<View = unknown> =
 
 /** `POST /api/matches` request and response. */
 export interface CreateMatchRequest {
+  /** A built-in map by name, such as "Coral Strait" (the default) or "Twin Rivers". */
+  map?: string
   type: MatchType
   /** Defaults to 600 for live and 86,400 for by turn; null for no deadline. */
   turnSeconds?: number | null

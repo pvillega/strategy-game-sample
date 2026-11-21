@@ -222,3 +222,78 @@ select {
   padding: 4px 6px;
   margin-left: 4px;
 }
+
+button.secondary {
+  background: transparent;
+  border-color: #4a525a;
+}
+
+button.secondary:hover:not(:disabled) {
+  background: #2c3238;
+}
+
+#clock {
+  font-variant-numeric: tabular-nums;
+}
+
+#clock.urgent {
+  color: #f0a040;
+  font-weight: 600;
+}
+
+#presence {
+  color: #9aa4ad;
+}
+
+#create {
+  display: grid;
+  gap: 8px;
+}
+
+#create label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+#create select,
+#links input {
+  font: inherit;
+  color: inherit;
+  background: #1d2125;
+  border: 1px solid #3a424a;
+  border-radius: 4px;
+  padding: 4px 6px;
+}
+
+#links {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#links:empty {
+  display: none;
+}
+
+#links .link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#links input {
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: 12px;
+}
+
+#links a {
+  color: #8cc4ff;
+}
+
+.error {
+  color: #f08080;
+}

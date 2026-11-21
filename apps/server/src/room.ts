@@ -1,0 +1,336 @@
+// One match: the authoritative state, command handling, the turn deadline, and its players' sockets.
+// See "Handling a command" in docs/specs/04-multiplayer-architecture.md. This file holds no
+// Cloudflare types: storage, sockets, and the alarm come in through `RoomHost`, so the same logic
+// can later run in a Node process on a VPS.
+import type {
+  ClientMessage,
+  Command,
+  CreateMatchRequest,
+  GameEvent,
+  MatchInfo,
+  MatchType,
+  ServerMessage,
+  Tile,
+} from "@game/protocol"
+import { apply, createGame, findUnit, luckRollsNeeded, unitVisible, validate, type GameState, type MapFile } from "@game/engine"
+import coralStrait from "../../../maps/coral-strait.json"
+import twinRivers from "../../../maps/twin-rivers.json"
+
+/** The built-in maps a match can be created on; the first is the default. */
+export const MAPS = [coralStrait, twinRivers] as MapFile[]
+
+/** The turn deadlines of docs/specs/02-game-rules.md, in seconds; null is no deadline. */
+export const TURN_SECONDS: (number | null)[] = [180, 600, 86_400, 259_200, null]
+export const DEFAULT_TURN_SECONDS: Record<MatchType, number> = { live: 600, byTurn: 86_400 }
+/** Deadlines missed in a row that forfeit the match. */
+export const MISSES_TO_FORFEIT = 2
+const MAX_MESSAGE_LENGTH = 16_384
+const MAX_PATH_LENGTH = 64
+
+export interface MatchRecord {
+  type: MatchType
+  turnSeconds: number | null
+  status: "running" | "over"
+  /** SHA-256 of each seat token, hex, in seat order. */
+  tokenHashes: string[]
+  deadline: number | null
+  misses: number[]
+  created: number
+}
+
+export interface LogEntry {
+  seq: number
+  seat: number
+  command: Command
+  rolls: number[]
+  /** True when the room issued the command itself at a missed deadline. */
+  auto: boolean
+  at: number
+}
+
+export interface StoredMatch {
+  match: MatchRecord
+  state: GameState
+  seq: number
+}
+
+export interface RoomStorage {
+  /** Null when no match was created in this room. */
+  load(): StoredMatch | null
+  create(match: MatchRecord, state: GameState): void
+  /** In one transaction: the match record when it changed (else null), the new snapshot with its seq, and the log entry. */
+  commit(match: MatchRecord | null, state: GameState, entry: LogEntry): void
+  log(): LogEntry[]
+}
+
+export interface Connection {
+  /** Identifies the underlying socket; two Connections for one socket have the same id. */
+  readonly id: unknown
+  /** The seat this socket proved with its token, or null before a valid hello. */
+  seat(): number | null
+  bind(seat: number): void
+  send(data: string): void
+  close(code: number, reason: string): void
+}
+
+export interface RoomHost {
+  storage: RoomStorage
+  connections(): Connection[]
+  setAlarm(at: number | null): void
+  now(): number
+}
+
+export class RoomError extends Error {}
+
+export class Room {
+  /** undefined until first loaded from storage. */
+  private current: StoredMatch | null | undefined
+
+  constructor(private host: RoomHost) {}
+
+  private load(): StoredMatch | null {
+    if (this.current === undefined) this.current = this.host.storage.load()
+    return this.current
+  }
+
+  exists(): boolean {
+    return this.load() !== null
+  }
+
+  /** Creates the match and returns one secret token per seat. */
+  async create(request: CreateMatchRequest): Promise<string[]> {
+    if (this.load()) throw new RoomError("The match already exists")
+    const type = request.type
+    if (type !== "live" && type !== "byTurn") throw new RoomError("type must be live or byTurn")
+    const turnSeconds = request.turnSeconds === undefined ? DEFAULT_TURN_SECONDS[type] : request.turnSeconds
+    if (!TURN_SECONDS.includes(turnSeconds)) throw new RoomError(`turnSeconds must be one of ${TURN_SECONDS.join(", ")}`)
+    const map = request.map === undefined ? MAPS[0] : MAPS.find((m) => m.name === request.map)
+    if (!map) throw new RoomError(`map must be one of ${MAPS.map((m) => m.name).join(", ")}`)
+    const state = createGame(map)
+    const tokens = state.players.map(() => randomToken())
+    const now = this.host.now()
+    const match: MatchRecord = {
+      type,
+      turnSeconds,
+      status: "running",
+      tokenHashes: await Promise.all(tokens.map(sha256)),
+      deadline: turnSeconds === null ? null : now + turnSeconds * 1000,
+      misses: state.players.map(() => 0),
+      created: now,
+    }
+    this.host.storage.create(match, state)
+    this.current = { match, state, seq: 0 }
+    this.host.setAlarm(match.deadline)
+    return tokens
+  }
+
+  async message(conn: Connection, raw: string): Promise<void> {
+    let msg: ClientMessage
+    try {
+      if (raw.length > MAX_MESSAGE_LENGTH) throw new Error()
+      msg = JSON.parse(raw)
+    } catch {
+      return this.fail(conn, "Malformed message")
+    }
+    if (msg?.t === "hello") return this.hello(conn, msg.token, msg.lastSeq)
+    if (msg?.t === "command") return this.command(conn, msg.id, msg.command)
+    this.fail(conn, "Unknown message")
+  }
+
+  /** Call when a socket has closed or failed. */
+  closed(conn: Connection) {
+    this.sendPresence(conn)
+  }
+
+  /** The turn deadline: end the turn for the active seat, or forfeit it on the second miss in a row. */
+  alarm() {
+    const m = this.load()
+    if (!m || m.match.status !== "running" || m.match.deadline === null) return
+    if (this.host.now() < m.match.deadline) {
+      this.host.setAlarm(m.match.deadline)
+      return
+    }
+    const seat = m.state.activeSeat
+    const misses = [...m.match.misses]
+    misses[seat]++
+    const command: Command = misses[seat] >= MISSES_TO_FORFEIT ? { c: "resign" } : { c: "endTurn" }
+    this.applyCommand(seat, command, true, misses)
+  }
+
+  /** Commands per completed turn, from the log. */
+  stats(): { seq: number; commandsPerTurn: number[] } {
+    const m = this.load()
+    if (!m) throw new RoomError("No such match")
+    const turns: number[] = []
+    let count = 0
+    for (const entry of this.host.storage.log()) {
+      count++
+      if (entry.command.c === "endTurn") {
+        turns.push(count)
+        count = 0
+      }
+    }
+    return { seq: m.seq, commandsPerTurn: turns }
+  }
+
+  private async hello(conn: Connection, token: unknown, _lastSeq: unknown) {
+    if (!this.load()) return this.fail(conn, "There is no such match", true)
+    const hash = typeof token === "string" && token.length <= 64 ? await sha256(token) : ""
+    const m = this.load()!
+    const seat = m.match.tokenHashes.indexOf(hash)
+    if (seat < 0) return this.fail(conn, "This seat link is not valid", true)
+    conn.bind(seat)
+    // The view is complete, so a reconnecting client gets a fresh one instead of the events it missed.
+    this.send(conn, { t: "welcome", seat, seq: m.seq, view: viewFor(m.state, seat), match: this.info(m) })
+    this.sendPresence()
+  }
+
+  private command(conn: Connection, id: unknown, command: unknown) {
+    const reject = (reason: string) => this.send(conn, { t: "rejected", id: typeof id === "number" ? id : -1, reason })
+    const seat = conn.seat()
+    if (seat === null) return reject("Send hello first")
+    const m = this.load()!
+    if (m.match.status !== "running") return reject("The match is over")
+    if (seat !== m.state.activeSeat) return reject("It is not your turn")
+    if (!isCommand(command)) return reject("Malformed command")
+    let reason: string | null
+    try {
+      reason = validate(m.state, seat, command)
+    } catch {
+      reason = "Malformed command"
+    }
+    if (reason) return reject(reason)
+    const misses = [...m.match.misses]
+    if (command.c === "endTurn") misses[seat] = 0
+    this.applyCommand(seat, command, false, misses)
+  }
+
+  private applyCommand(seat: number, command: Command, auto: boolean, misses: number[]) {
+    const m = this.load()!
+    const rolls = Array.from({ length: luckRollsNeeded(command) }, rollLuck)
+    const { state, events } = apply(m.state, command, rolls)
+    const now = this.host.now()
+    const match: MatchRecord = { ...m.match, misses }
+    if (state.winner !== null) {
+      match.status = "over"
+      match.deadline = null
+    } else if (events.some((e) => e.e === "turnStarted")) {
+      // The engine may pass over a seat routed at the start of its turn (fuel), so the deadline goes to
+      // whoever is active now, whatever the events in between.
+      match.deadline = match.turnSeconds === null ? null : now + match.turnSeconds * 1000
+    }
+    const seq = m.seq + 1
+    const changed = JSON.stringify(match) !== JSON.stringify(m.match)
+    this.host.storage.commit(changed ? match : null, state, { seq, seat, command, rolls, auto, at: now })
+    this.current = { match, state, seq }
+    if (match.deadline !== m.match.deadline) this.host.setAlarm(match.deadline)
+    const info = this.info(this.current)
+    for (const conn of this.host.connections()) {
+      const s = conn.seat()
+      if (s !== null) this.send(conn, { t: "events", seq, events: eventsFor(m.state, state, events, s), view: viewFor(state, s), match: info })
+    }
+  }
+
+  private info(m: StoredMatch): MatchInfo {
+    const { type, turnSeconds, deadline, misses } = m.match
+    return { type, turnSeconds, deadline, misses, now: this.host.now() }
+  }
+
+  /** Tells every seated socket which seats are connected, leaving out `closing`. */
+  private sendPresence(closing?: Connection) {
+    const m = this.load()
+    if (!m) return
+    const open = this.host.connections().filter((c) => c.id !== closing?.id && c.seat() !== null)
+    const connected = m.state.players.map((_, seat) => open.some((c) => c.seat() === seat))
+    for (const conn of open) this.send(conn, { t: "presence", connected })
+  }
+
+  private send(conn: Connection, msg: ServerMessage<GameState>) {
+    try {
+      conn.send(JSON.stringify(msg))
+    } catch {
+      // The socket is closing; its close handler updates presence.
+    }
+  }
+
+  private fail(conn: Connection, reason: string, close = false) {
+    this.send(conn, { t: "error", reason })
+    if (close) conn.close(4000, reason)
+  }
+}
+
+// Without fog of war (milestone 4) a seat sees everything except other seats' submerged Submarines
+// that none of its units is next to. Cargo rides inside its transport's `cargo`, not in `units`.
+function viewFor(state: GameState, seat: number): GameState {
+  return { ...state, units: state.units.filter((u) => unitVisible(state, seat, u)) }
+}
+
+/**
+ * The events a seat may see. A unit still on the map after the command counts as seen when it is
+ * visible then; a unit that is gone (destroyed, or loaded as cargo) when it was visible before. An event
+ * is dropped when it names a unit the seat does not see, and unit lists keep only the seen units.
+ */
+function eventsFor(before: GameState, after: GameState, events: GameEvent[], seat: number): GameEvent[] {
+  const seen = (id: number) => {
+    const now = findUnit(after, id)
+    if (now) return unitVisible(after, seat, now)
+    const then = findUnit(before, id)
+    return !then || unitVisible(before, seat, then)
+  }
+  const out: GameEvent[] = []
+  for (const e of events) {
+    const ids = ["unit", "attacker", "defender", "into", "from"].flatMap((k) => (k in e ? [(e as Record<string, unknown>)[k] as number] : []))
+    if (!ids.every(seen)) continue
+    if (e.e === "supplied" || e.e === "resupplied") {
+      const units = e.units.filter(seen)
+      if (units.length > 0 || e.e === "supplied") out.push({ ...e, units })
+    } else out.push(e)
+  }
+  return out
+}
+
+const isInt = (v: unknown): v is number => Number.isInteger(v)
+const isTile = (v: unknown): v is Tile => typeof v === "object" && v !== null && isInt((v as Tile).col) && isInt((v as Tile).row)
+
+/**
+ * Checks the shape of every field a command may carry, so the engine only sees integers where it
+ * expects tiles and ids. Command and action names are left to the engine, which rejects unknown ones,
+ * so commands added in later milestones pass through unchanged.
+ */
+function isCommand(v: unknown): v is Command {
+  if (typeof v !== "object" || v === null) return false
+  const c = v as Record<string, unknown>
+  if (typeof c.c !== "string") return false
+  if ("unit" in c && !isInt(c.unit)) return false
+  if ("at" in c && !isTile(c.at)) return false
+  if ("type" in c && typeof c.type !== "string") return false
+  if ("path" in c && !(Array.isArray(c.path) && c.path.length <= MAX_PATH_LENGTH && c.path.every(isTile))) return false
+  if (!("action" in c)) return true
+  const a = c.action as Record<string, unknown>
+  if (typeof a !== "object" || a === null || typeof a.a !== "string") return false
+  if ("target" in a && !isTile(a.target)) return false
+  if ("drops" in a) {
+    const drops = a.drops
+    if (!Array.isArray(drops) || drops.length > 8) return false
+    if (!drops.every((d) => typeof d === "object" && d !== null && isInt(d.unit) && isTile(d.to))) return false
+  }
+  return true
+}
+
+/** A luck roll from 0 to 9, each equally likely, from the platform's cryptographic random source. */
+function rollLuck(): number {
+  const byte = new Uint8Array(1)
+  do crypto.getRandomValues(byte)
+  while (byte[0] >= 250)
+  return byte[0] % 10
+}
+
+function randomToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24))
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_")
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
+}

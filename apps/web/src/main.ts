@@ -1,6 +1,10 @@
-// Hot-seat client: two players share one browser tab and take turns.
-// The engine owns every rule; this file draws the state, turns clicks into commands, and rolls luck.
-import type { Action, Command, GameEvent, Tile } from "@game/protocol"
+// The Canvas client. Two modes share the drawing and input code:
+// - Hot-seat, at `/`: two players share one browser tab; this file applies commands with the engine
+//   and rolls luck.
+// - Online (milestone 2), at `/m/<matchId>#<seatToken>`: commands go to the server's MatchRoom, which
+//   validates them, rolls luck, and sends back events and the new view; this file renders from those.
+// In both, the engine owns every rule; here it only lists move ranges, targets, and damage previews.
+import type { Action, ClientMessage, Command, CreateMatchResponse, GameEvent, MatchInfo, ServerMessage, Tile } from "@game/protocol"
 import {
   ENABLED_UNITS,
   apply,
@@ -78,6 +82,7 @@ const banner = $("#banner")
 const logList = $("#log")
 const endTurnButton = $<HTMLButtonElement>("#end-turn")
 const mapChoice = $<HTMLSelectElement>("#map-choice")
+const resignButton = $<HTMLButtonElement>("#resign")
 
 // ---- Geometry ----
 
@@ -89,10 +94,13 @@ const Y0 = PAD + SIZE
 let cssWidth = 0
 let cssHeight = 0
 
-/** Sizes the canvas to the current map. */
-function fitCanvas() {
-  cssWidth = Math.ceil(PAD * 2 + HEX_W * (state.width + 0.5))
-  cssHeight = Math.ceil(PAD * 2 + SIZE * 2 + SIZE * 1.5 * (state.height - 1))
+/** Fits the canvas to the current map; online, the map is known only once the server's view arrives. */
+function sizeCanvas() {
+  const width = Math.ceil(PAD * 2 + HEX_W * (state.width + 0.5))
+  const height = Math.ceil(PAD * 2 + SIZE * 2 + SIZE * 1.5 * (state.height - 1))
+  if (width === cssWidth && height === cssHeight) return
+  cssWidth = width
+  cssHeight = height
   const dpr = window.devicePixelRatio || 1
   canvas.width = cssWidth * dpr
   canvas.height = cssHeight * dpr
@@ -101,10 +109,15 @@ function fitCanvas() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 }
 
-/** The unit on a tile as the active player sees it: enemy submerged Submarines are hidden unless adjacent to one of theirs. */
+/** The seat whose eyes the map shows: this tab's seat online, the active player in hot-seat. */
+function viewer(): number {
+  return online?.seat ?? state.activeSeat
+}
+
+/** The unit on a tile as the viewer sees it: enemy submerged Submarines are hidden unless adjacent to one of theirs. */
 function visibleUnitAt(t: Tile): Unit | undefined {
   const unit = unitAt(state, t)
-  return unit && unitVisible(state, state.activeSeat, unit) ? unit : undefined
+  return unit && unitVisible(state, viewer(), unit) ? unit : undefined
 }
 
 const key = (t: Tile) => t.row * state.width + t.col
@@ -299,6 +312,7 @@ function drawPath(path: Tile[]) {
 }
 
 function draw() {
+  sizeCanvas()
   ctx.clearRect(0, 0, cssWidth, cssHeight)
   for (const t of allTiles()) drawTerrain(t)
 
@@ -327,7 +341,7 @@ function draw() {
   const moving = mode.k === "actions" || mode.k === "target" || mode.k === "drop" ? mode : null
   for (const unit of state.units) {
     if (moving && unit.id === moving.unit.id) continue
-    if (!unitVisible(state, state.activeSeat, unit)) continue
+    if (!unitVisible(state, viewer(), unit)) continue
     drawUnit(unit, unit)
   }
   if (moving) drawUnit(moving.unit, moving.path[moving.path.length - 1])
@@ -351,13 +365,58 @@ const money = (n: number) => n.toLocaleString("en-US")
 const dot = (seat: number) => `<span class="seat" style="background:${SEAT_COLORS[seat]}"></span>`
 
 function renderHeader() {
+  if (online && online.seat === null) {
+    $("#turn").innerHTML = online.error ? `<span class="error">${online.error}</span>` : "Connecting…"
+    endTurnButton.disabled = true
+    resignButton.disabled = true
+    return
+  }
   const seat = state.activeSeat
-  $("#turn").innerHTML = state.winner === null ? `${dot(seat)}Day ${state.day} · ${SEAT_NAMES[seat]}'s turn` : `${dot(state.winner)}${SEAT_NAMES[state.winner]} wins`
+  const mine = online?.seat === seat
+  const whose = mine ? "Your turn" : `${SEAT_NAMES[seat]}'s turn`
+  $("#turn").innerHTML = state.winner === null ? `${dot(seat)}Day ${state.day} · ${whose}` : `${dot(state.winner)}${SEAT_NAMES[state.winner]} wins`
   $("#funds").innerHTML = state.players
-    .map((p, i) => `<span style="opacity:${p.alive ? 1 : 0.4}">${dot(i)}${SEAT_NAMES[i]}: ${money(p.funds)}</span>`)
+    .map((p, i) => {
+      const you = online?.seat === i ? " (you)" : ""
+      const misses = online?.match?.misses[i] ? ` · missed ${online.match.misses[i]}` : ""
+      return `<span style="opacity:${p.alive ? 1 : 0.4}">${dot(i)}${SEAT_NAMES[i]}${you}: ${money(p.funds)}${misses}</span>`
+    })
     .join("")
-  endTurnButton.disabled = state.winner !== null
-  document.title = state.winner === null ? `${SEAT_NAMES[seat]}'s turn · Strategy game` : "Strategy game"
+  endTurnButton.disabled = !canAct()
+  resignButton.disabled = !canAct()
+  if (online) {
+    const presence = $("#presence")
+    presence.hidden = false
+    presence.innerHTML = !online.socket
+      ? `<span class="error">Reconnecting…</span>`
+      : state.players
+          .map((_, i) => (i === online!.seat ? "" : `${dot(i)}${SEAT_NAMES[i]} ${online!.connected[i] ? "online" : "offline"}`))
+          .join(" ")
+  }
+  renderClock()
+}
+
+/** Time left in the turn, and the page title; called every second in online matches. */
+function renderClock() {
+  const over = state.winner !== null
+  const mine = online?.seat === state.activeSeat
+  document.title = over ? "Strategy game" : mine ? "Your turn · Strategy game" : `${SEAT_NAMES[state.activeSeat]}'s turn · Strategy game`
+  const clock = $("#clock")
+  const deadline = online?.match?.deadline ?? null
+  if (!online || deadline === null || over) {
+    clock.hidden = true
+    return
+  }
+  const left = Math.max(0, deadline - (Date.now() + online.skew))
+  const sec = Math.ceil(left / 1000)
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const ss = String(sec % 60).padStart(2, "0")
+  clock.hidden = false
+  clock.textContent = `${h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}:${ss}`} left`
+  clock.classList.toggle("urgent", mine && left < 60_000)
+  const myMisses = online.seat === null ? 0 : online.match!.misses[online.seat]
+  clock.title = `The turn ends by itself when the time runs out. Two missed deadlines in a row forfeit the match.${myMisses ? ` You have missed ${myMisses}.` : ""}`
 }
 
 function renderInfo() {
@@ -509,13 +568,25 @@ function describe(e: GameEvent, before: GameState): string | null {
     case "turnStarted":
       return `Day ${e.day}: ${SEAT_NAMES[e.seat]}'s turn, income ${money(e.income)}`
     case "eliminated":
-      return `${SEAT_NAMES[e.seat]} is eliminated: ${e.reason === "hq" ? "HQ captured" : "no units left"}`
+      return `${SEAT_NAMES[e.seat]} is eliminated: ${e.reason === "hq" ? "HQ captured" : e.reason === "resign" ? "resigned or forfeited" : "no units left"}`
     case "matchOver":
       return `${SEAT_NAMES[e.winner]} wins the match`
   }
 }
 
 function run(command: Command) {
+  if (online) {
+    if (online.socket?.readyState !== WebSocket.OPEN) {
+      addLog("Not connected; the order was not sent")
+      return
+    }
+    online.socket.send(JSON.stringify({ t: "command", id: online.nextId++, command } satisfies ClientMessage))
+    // Keep showing the planned move until the server's events or rejection arrive.
+    online.waiting = true
+    hideMenu()
+    render()
+    return
+  }
   const rolls = Array.from({ length: luckRollsNeeded(command) }, rollLuck)
   const before = state
   const result = apply(state, command, rolls)
@@ -542,11 +613,11 @@ function selectAt(t: Tile) {
   const unit = visibleUnitAt(t)
   if (unit) {
     const reach = reachable(state, unit)
-    mode = unit.owner === state.activeSeat && unit.ready ? { k: "selected", unit, reach } : { k: "inspect", unit, reach }
+    mode = unit.owner === state.activeSeat && unit.ready && canAct() ? { k: "selected", unit, reach } : { k: "inspect", unit, reach }
     return
   }
   const property = propertyAt(state, t)
-  if (property && property.owner === state.activeSeat && ["factory", "airport", "port"].includes(property.type)) {
+  if (property && property.owner === state.activeSeat && ["factory", "airport", "port"].includes(property.type) && canAct()) {
     openBuild(t)
     return
   }
@@ -641,7 +712,7 @@ function back() {
 
 canvas.addEventListener("click", (ev) => {
   const t = tileFromEvent(ev)
-  if (!t || state.winner !== null) return
+  if (!t || state.winner !== null || online?.waiting) return
   switch (mode.k) {
     case "idle":
     case "inspect":
@@ -695,27 +766,36 @@ canvas.addEventListener("contextmenu", (ev) => {
 })
 
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") back()
+  if (ev.key === "Escape" && !online?.waiting) back()
 })
 
 endTurnButton.addEventListener("click", () => run({ c: "endTurn" }))
+resignButton.addEventListener("click", () => {
+  if (confirm("Resign the match? Your units are removed and your properties become neutral.")) run({ c: "resign" })
+})
+
+const HOW: Record<string, string> = {
+  hq: "by capturing the enemy HQ",
+  rout: "by destroying every enemy unit",
+  resign: "by resignation or forfeit",
+}
 
 function showGameOver(events: GameEvent[]) {
   const winner = state.winner!
   const elimination = events.find((e) => e.e === "eliminated")
-  const how = elimination?.e === "eliminated" && elimination.reason === "hq" ? "by capturing the enemy HQ" : "by destroying every enemy unit"
+  const how = elimination?.e === "eliminated" ? `, ${HOW[elimination.reason]}` : ""
   const overlay = $("#game-over")
-  overlay.innerHTML = `<div><h1 style="color:${SEAT_COLORS[winner]}">${SEAT_NAMES[winner]} wins</h1><p>on day ${state.day}, ${how}.</p><button>New match</button></div>`
+  overlay.innerHTML = `<div><h1 style="color:${SEAT_COLORS[winner]}">${SEAT_NAMES[winner]} wins</h1><p>on day ${state.day}${how}.</p><button>${online ? "View the map" : "New match"}</button></div>`
   overlay.hidden = false
   overlay.querySelector("button")!.addEventListener("click", () => {
     overlay.hidden = true
-    newMatch()
+    if (!online) newMatch()
   })
 }
 
 function newMatch() {
   state = createGame(MAPS[Number(mapChoice.value)])
-  fitCanvas()
+  sizeCanvas()
   mode = { k: "idle" }
   logList.replaceChildren()
   addLog(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(state.players[0].funds)}`)
@@ -723,8 +803,180 @@ function newMatch() {
   render()
 }
 
-for (const [i, map] of MAPS.entries()) mapChoice.add(new Option(map.name, String(i)))
-mapChoice.addEventListener("change", newMatch)
-$("#new-match").addEventListener("click", newMatch)
+// ---- Online matches ----
 
-newMatch()
+interface Online {
+  matchId: string
+  token: string
+  /** Null until the server accepts the seat token. */
+  seat: number | null
+  seq: number
+  match: MatchInfo | null
+  /** Server clock minus local clock, in ms. */
+  skew: number
+  connected: boolean[]
+  socket: WebSocket | null
+  /** A command was sent and its events or rejection have not arrived. */
+  waiting: boolean
+  nextId: number
+  retries: number
+  /** Set when the server refuses the connection for good, such as a wrong seat link. */
+  error: string | null
+}
+
+let online: Online | null = null
+
+/** Whether this tab may give orders now: always in hot-seat; online, only on its own seat's turn. */
+function canAct(): boolean {
+  if (state.winner !== null) return false
+  if (!online) return true
+  return online.seat === state.activeSeat && !online.waiting && online.socket?.readyState === WebSocket.OPEN
+}
+
+function startOnline(matchId: string) {
+  const stored = `seat:${matchId}`
+  const token = location.hash.slice(1) || localStorage.getItem(stored)
+  online = { matchId, token: token ?? "", seat: null, seq: -1, match: null, skew: 0, connected: [], socket: null, waiting: false, nextId: 1, retries: 0, error: null }
+  $("#board").hidden = true
+  resignButton.hidden = false
+  mapChoice.parentElement!.hidden = true
+  $("#new-match").hidden = true
+  if (!token) {
+    online.error = "Open this match with its seat link."
+    render()
+    return
+  }
+  localStorage.setItem(stored, token)
+  // A page left for another one can stay alive in the back/forward cache with its socket open, which
+  // would show this seat as online. Close the socket when the page is hidden; reconnect if it returns.
+  addEventListener("pagehide", () => {
+    const ws = online!.socket
+    online!.socket = null
+    ws?.close(1000, "page hidden")
+  })
+  addEventListener("pageshow", (ev) => {
+    if (ev.persisted && !online!.socket) connect()
+  })
+  connect()
+  setInterval(renderClock, 1000)
+  render()
+}
+
+function connect() {
+  const o = online!
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/matches/${o.matchId}/ws`)
+  o.socket = ws
+  ws.addEventListener("open", () => ws.send(JSON.stringify({ t: "hello", token: o.token, lastSeq: o.seq } satisfies ClientMessage)))
+  ws.addEventListener("message", (ev) => receive(JSON.parse(ev.data)))
+  ws.addEventListener("close", () => {
+    if (o.socket !== ws) return
+    o.socket = null
+    o.waiting = false
+    if (!o.error) setTimeout(connect, Math.min(10_000, 500 * 2 ** o.retries++))
+    render()
+  })
+}
+
+function setMatch(match: MatchInfo) {
+  online!.match = match
+  online!.skew = match.now - Date.now()
+}
+
+function receive(msg: ServerMessage<GameState>) {
+  const o = online!
+  switch (msg.t) {
+    case "welcome": {
+      const first = o.seat === null
+      o.seat = msg.seat
+      o.seq = msg.seq
+      o.retries = 0
+      setMatch(msg.match)
+      state = msg.view
+      mode = { k: "idle" }
+      hideMenu()
+      $("#board").hidden = false
+      addLog(first ? `Joined as ${SEAT_NAMES[msg.seat]}` : "Reconnected")
+      if (first && state.winner === null) showBanner(`You are ${SEAT_NAMES[msg.seat]}`, SEAT_COLORS[msg.seat])
+      if (state.winner !== null) showGameOver([])
+      break
+    }
+    case "events": {
+      const before = state
+      o.seq = msg.seq
+      o.waiting = false
+      setMatch(msg.match)
+      state = msg.view
+      mode = { k: "idle" }
+      hideMenu()
+      for (const e of msg.events) {
+        const text = describe(e, before)
+        if (text) addLog(text)
+        if (e.e === "turnStarted") {
+          const whose = e.seat === o.seat ? "Your turn" : `${SEAT_NAMES[e.seat]}'s turn`
+          showBanner(`Day ${e.day} · ${whose}`, SEAT_COLORS[e.seat])
+        }
+      }
+      if (state.winner !== null) showGameOver(msg.events)
+      break
+    }
+    case "rejected":
+      o.waiting = false
+      addLog(`Not allowed: ${msg.reason}`)
+      back()
+      break
+    case "presence":
+      o.connected = msg.connected
+      break
+    case "error":
+      o.error = msg.reason
+      break
+  }
+  render()
+}
+
+/** The hot-seat page's form for creating an online match on the server. */
+function setUpCreateForm() {
+  const form = $<HTMLFormElement>("#create")
+  const links = $("#links")
+  $("#online").hidden = false
+  const map = form.elements.namedItem("map") as HTMLSelectElement
+  for (const m of MAPS) map.add(new Option(m.name, m.name))
+  const type = form.elements.namedItem("type") as HTMLSelectElement
+  const deadline = form.elements.namedItem("turnSeconds") as HTMLSelectElement
+  type.addEventListener("change", () => (deadline.value = type.value === "live" ? "600" : "86400"))
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault()
+    const data = new FormData(form)
+    const turnSeconds = data.get("turnSeconds") === "none" ? null : Number(data.get("turnSeconds"))
+    links.textContent = "Creating…"
+    try {
+      const res = await fetch("/api/matches", { method: "POST", body: JSON.stringify({ map: data.get("map"), type: data.get("type"), turnSeconds }) })
+      if (!res.ok) throw new Error(`the server answered ${res.status}`)
+      const { matchId, tokens } = (await res.json()) as CreateMatchResponse
+      links.replaceChildren()
+      tokens.forEach((token, seat) => {
+        const url = `${location.origin}/m/${matchId}#${token}`
+        const row = document.createElement("div")
+        row.innerHTML = `<div>${dot(seat)}${SEAT_NAMES[seat]}${seat === 0 ? " (keep this one)" : " (send to a friend)"}</div><div class="link"><input readonly><button type="button" class="secondary">Copy</button>${seat === 0 ? `<a target="_blank">Open</a>` : ""}</div>`
+        row.querySelector("input")!.value = url
+        row.querySelector("button")!.addEventListener("click", () => navigator.clipboard.writeText(url))
+        const open = row.querySelector("a")
+        if (open) open.href = url
+        links.append(row)
+      })
+    } catch (e) {
+      links.innerHTML = `<p class="error">Could not create the match: ${(e as Error).message}. Online play needs the game server (pnpm --filter @game/server dev).</p>`
+    }
+  })
+}
+
+const matchPath = location.pathname.match(/^\/m\/([0-9a-f]{64})\/?$/)
+if (matchPath) {
+  startOnline(matchPath[1])
+} else {
+  for (const [i, map] of MAPS.entries()) mapChoice.add(new Option(map.name, String(i)))
+  mapChoice.addEventListener("change", newMatch)
+  $("#new-match").addEventListener("click", newMatch)
+  setUpCreateForm()
+  newMatch()
+}

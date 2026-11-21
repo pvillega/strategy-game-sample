@@ -19,12 +19,12 @@ Done means: the six worked examples in `03-data-tables.md` and the three distanc
 
 ## Milestone 2: online matches
 
-- [ ] `apps/server` Worker and `MatchRoom` Durable Object with SQLite storage and hibernating WebSockets
-- [ ] Create match, seat links, connect, reconnect
-- [ ] Commands validated and applied on the server; clients render from events
-- [ ] Server-rolled luck recorded in the log
-- [ ] Turn deadline by alarm, auto end turn, forfeit after two misses
-- [ ] Live and by-turn match types, whose-turn and time-left display, "Your turn" in the page title
+- [x] `apps/server` Worker and `MatchRoom` Durable Object with SQLite storage and hibernating WebSockets
+- [x] Create match, seat links, connect, reconnect
+- [x] Commands validated and applied on the server; clients render from events
+- [x] Server-rolled luck recorded in the log
+- [x] Turn deadline by alarm, auto end turn, forfeit after two misses
+- [x] Live and by-turn match types, whose-turn and time-left display, "Your turn" in the page title
 - [ ] Deployed to Cloudflare on the Free plan
 
 Done means: two people on different networks finish a match, including one of them closing the tab and coming back the next day. CPU time per command and commands per turn are measured and written into `04-multiplayer-architecture.md`.

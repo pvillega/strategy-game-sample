@@ -3,3 +3,9 @@ services:
     command: pnpm --filter @game/web exec vite --host 127.0.0.1 --port $PORT --strictPort
     portal:
       title: Strategy game (hot-seat)
+  server:
+    # The Worker and MatchRoom under wrangler dev, serving the built client; online matches at /m/<id>.
+    command: pnpm --filter @game/web build && cd apps/server && pnpm exec wrangler dev --ip 127.0.0.1 --port 8787 --persist-to .wrangler/state
+    port: 8787
+    portal:
+      title: Strategy game (online, local server)

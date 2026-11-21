@@ -9,6 +9,8 @@ export default defineConfig({
   // would load as a chain of separate modules (index → hex/rules/map/game → rules-v1.json), one
   // network round trip per level. Pre-bundling serves it as one file. Production builds ignore this.
   optimizeDeps: { include: ["@game/engine"] },
+  // Online matches in the dev server: the API and match sockets go to `wrangler dev` (apps/server).
+  server: { proxy: { "/api": { target: "http://127.0.0.1:8787", ws: true } } },
   plugins: [
     {
       // Vite does not watch pre-bundled dependencies, so rebuild the bundle when an engine file changes.

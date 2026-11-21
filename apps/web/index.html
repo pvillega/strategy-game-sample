@@ -12,6 +12,9 @@
       <div id="funds"></div>
       <label>Map <select id="map-choice"></select></label>
       <button id="new-match">New match</button>
+      <div id="clock" hidden></div>
+      <div id="presence" hidden></div>
+      <button id="resign" class="secondary" hidden>Resign</button>
       <button id="end-turn">End turn</button>
     </header>
     <main>
@@ -23,6 +26,29 @@
       </div>
       <aside>
         <section id="info"></section>
+        <section id="online" hidden>
+          <h2>Play online</h2>
+          <form id="create">
+            <label>Map <select name="map"></select></label>
+            <label>Match type
+              <select name="type">
+                <option value="live">Live</option>
+                <option value="byTurn">By turn</option>
+              </select>
+            </label>
+            <label>Turn deadline
+              <select name="turnSeconds">
+                <option value="180">3 minutes</option>
+                <option value="600" selected>10 minutes</option>
+                <option value="86400">24 hours</option>
+                <option value="259200">72 hours</option>
+                <option value="none">None</option>
+              </select>
+            </label>
+            <button>Create match</button>
+          </form>
+          <div id="links"></div>
+        </section>
         <section>
           <h2>Log</h2>
           <ol id="log"></ol>

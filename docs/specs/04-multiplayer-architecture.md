@@ -60,14 +60,26 @@ Server to client:
 
 ```ts
 type ServerMessage =
-  | { t: "welcome"; seat: number; seq: number; view: PlayerView }
-  | { t: "events"; seq: number; events: GameEvent[] }
+  | { t: "welcome"; seat: number; seq: number; view: PlayerView; match: MatchInfo }
+  | { t: "events"; seq: number; events: GameEvent[]; view: PlayerView; match: MatchInfo }
   | { t: "rejected"; id: number; reason: string }
   | { t: "presence"; connected: boolean[] }
+  | { t: "error"; reason: string } // e.g. unknown match or seat token; the socket is closed
+
+type MatchInfo = {
+  type: "live" | "byTurn"
+  turnSeconds: number | null // null: no deadline
+  deadline: number | null    // ms since epoch, server clock
+  misses: number[]           // deadlines missed in a row, per seat
+  now: number                // server clock, so clients correct for skew
+}
 ```
+
+The types live in `packages/protocol`. `POST /api/matches` takes `{ type, turnSeconds? }` and returns `{ matchId, tokens }`; `GET /api/matches/<id>/stats` returns `seq` and the commands per completed turn from the log.
 
 - `seq` counts applied commands. A client that reconnects sends its `lastSeq`; the server replies with a fresh `welcome` containing the current view. Resending missed events is unnecessary because the view is complete.
 - `events` describes what the receiving player may see of a command's result: unit moved along these tiles, unit took this damage, property changed owner, turn passed. The room computes one filtered event list per seat.
+- **Decision (milestone 2):** `events` also carries the seat's view after the command. The client takes its state from the view and uses the events for the log, banners, and later animation, so it never re-runs rules to stay in step and cannot drift from the server. Without fog the view is the full state, about 5 KB on Twin Rivers and 32 KB on a 40×40 map with 190 units. If that becomes too much traffic, the client can apply events and the view can be dropped from `events`.
 - A `PlayerView` is the state with hidden enemy units and hidden funds removed.
 - Chat, spectators, and draw offers are not in v1.
 
@@ -120,7 +132,25 @@ Figures are from Cloudflare's Workers and Durable Objects pricing and limits pag
 
 When a daily allowance runs out, further operations of that kind fail until 00:00 UTC. They are not billed.
 
-**Rows written is the limit that binds.** A command writes 2 rows (snapshot and log), and ending a turn sets an alarm, which is 1 more. Assuming 25 commands per turn, a turn costs 51 writes, so the free plan covers about 1,960 turns per day across all matches (100,000 ÷ 51). The 25 is an assumption; measure it once the game is playable.
+**Rows written is the limit that binds.** A command writes 2 rows (snapshot and log). The `match` row is written only when it changes, which is at the end of a turn (new deadline, miss count); ending a turn also sets an alarm, so a turn costs 2 more writes. With the measured 10 commands per turn below, a turn costs about 22 writes, and the free plan covers about 4,500 turns per day across all matches (100,000 ÷ 22). The earlier assumption of 25 commands per turn gives 52 writes and about 1,900 turns.
+
+### Measured in milestone 2
+
+Measured 2026-11-21 in an Amp orb (4-core Intel Xeon at 2.6 GHz), not on Cloudflare.
+
+| Measure | Twin Rivers (18×14) | 40×40, about 190 units |
+| --- | --- | --- |
+| CPU per command, median | 0.24 ms | 1.0 ms |
+| CPU per command, 95th percentile | 0.47 ms | 3.1 ms |
+| CPU per command, worst | 3.9 ms | 3.8 ms |
+| CPU per command after a wake (snapshot reloaded), median / worst | 0.28 / 1.3 ms | 1.7 / 3.1 ms |
+| Snapshot size | 5 KB | 32 KB |
+| Rows written per command, including end-of-turn `match` updates | 2.10 | 2.00 |
+| Commands per turn, average / most | 10.4 / 15 | not measured |
+| Round trip of a command over `wrangler dev` (one machine), median / 95th percentile | 4.2 / 5.4 ms | not measured |
+
+- **CPU:** the room's own code (`apps/server/src/room.ts`: parse, validate, roll, apply, serialize, write the three tables, build both seats' messages) run under Node 26's V8 with `node:sqlite` in place of Durable Object SQLite, with the same tables and statements. Every tenth command started from a fresh room that reloads the snapshot, as after hibernation. The worst cases are under half of the 10 ms Free-plan limit, but workerd on Cloudflare's machines is not the same; check the CPU time in the Workers dashboard (observability is on in `wrangler.jsonc`) during the first deployed matches.
+- **Commands per turn:** two scripted players (greedy: capture, attack the best target, march on the HQ, build at every free Factory) played 1,252 commands over 120 turns on Twin Rivers against `wrangler dev`, each over its own WebSocket. The server's `/stats` count matched the client count. Humans plan differently from the script and maps with more Factories mean more units, so recount from the log of the first real playtests.
 
 The WebSocket Hibernation API is required, not optional: with it, a room with idle players connected is evicted from memory and accrues no duration; without it, an open socket bills duration for as long as it is connected. At 128 MB per room the daily duration allowance is about 28 hours of rooms being awake (13,000 ÷ 0.128 GB ÷ 3,600).
 
@@ -145,6 +175,6 @@ To keep this cheap to add, `MatchRoom` talks to storage, sockets, and the alarm 
 
 ## Risks
 
-- **CPU time per command on the Free plan.** Workers Free allows 10 ms of CPU per HTTP invocation. I did not find a statement of how that applies to a Durable Object handling a WebSocket message on the Free plan. Earliest signal: a prototype room that loads a 40×40 snapshot, validates a long path, and saves, measured in milestone 2. If it is too slow, shrink the snapshot encoding first, then consider the $5 plan.
-- **Write budget.** If real turns average far more than 25 commands, the daily turn capacity falls in proportion. Earliest signal: the command count logged per turn in the first playtests. Mitigation: write the snapshot only at end of turn and replay the log on wake.
+- **CPU time per command on the Free plan.** Workers Free allows 10 ms of CPU per HTTP invocation. I did not find a statement of how that applies to a Durable Object handling a WebSocket message on the Free plan. Measured locally in milestone 2 (above): at most 3.9 ms per command, including a 40×40 map with about 190 units and a reload after hibernation. Still to confirm on Cloudflare after the first deploy. If it is too slow, shrink the snapshot encoding first, then consider the $5 plan.
+- **Write budget.** If real turns average far more than the 10 measured with scripted players, the daily turn capacity falls in proportion. Earliest signal: the command count logged per turn in the first playtests. Mitigation: write the snapshot only at end of turn and replay the log on wake.
 - **Link sharing is the only access control.** A leaked seat link gives away the seat. Acceptable among friends; accounts are the fix when strangers play.
