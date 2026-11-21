@@ -149,7 +149,18 @@ Measured 2026-11-21 in an Amp orb (4-core Intel Xeon at 2.6 GHz), not on Cloudfl
 | Commands per turn, average / most | 10.4 / 15 | not measured |
 | Round trip of a command over `wrangler dev` (one machine), median / 95th percentile | 4.2 / 5.4 ms | not measured |
 
-- **CPU:** the room's own code (`apps/server/src/room.ts`: parse, validate, roll, apply, serialize, write the three tables, build both seats' messages) run under Node 26's V8 with `node:sqlite` in place of Durable Object SQLite, with the same tables and statements. Every tenth command started from a fresh room that reloads the snapshot, as after hibernation. The worst cases are under half of the 10 ms Free-plan limit, and on Cloudflare the Workers metrics showed about 0.75 ms of CPU time during the owner's first deployed playtest on 2026-11-21 (Coral Strait, an unfinished match).
+Re-measured with fog of war after milestone 4 (ab5e177), the same way and in the same kind of orb, with each seat playing from its own view. Fog off and fog on were run side by side; a range is three runs of the first 40 commands, while about 190 units are alive.
+
+| CPU per command | Twin Rivers, fog off | Twin Rivers, fog on | Coral Strait, fog off | Coral Strait, fog on | 40×40, fog off | 40×40, fog on |
+| --- | --- | --- | --- | --- | --- | --- |
+| Median | 0.29 ms | 0.47 ms | 0.28 ms | 0.42 ms | 1.3–2.1 ms | 2.8–3.1 ms |
+| 95th percentile | 0.79 ms | 1.04 ms | 0.47 ms | 0.71 ms | 2.2–3.6 ms | 4.0–4.8 ms |
+| Worst | 4.5 ms | 4.3 ms | 3.4 ms | 1.1 ms | 2.3–7.0 ms | 4.5–5.7 ms |
+| After a wake, median | 0.33 ms | 0.54 ms | 0.32 ms | 0.51 ms | 1.5–2.6 ms | 3.1–4.2 ms |
+
+Twin Rivers ran about 550 commands per setting; the Coral Strait matches ended after 220 (fog off) and 154 (fog on) commands. A longer 400-command run on the 40×40 map, as units died off, gave a median of 0.98 ms without fog and 2.1 ms with it, and one 7.1 ms command with fog. The fog snapshot on the 40×40 map is 34 KB.
+
+- **CPU:** the room's own code (`apps/server/src/room.ts`: parse, validate, roll, apply, serialize, write the three tables, build both seats' messages) run under Node 26's V8 with `node:sqlite` in place of Durable Object SQLite, with the same tables and statements. Every tenth command started from a fresh room that reloads the snapshot, as after hibernation. Fog of war roughly doubles the median, because every message is built from a per-seat view and filtered events. Every command measured stayed under the 10 ms Free-plan limit, but single commands reached about 7 ms on the 40×40 map: 7.0 ms without fog and 7.1 ms with it. Those outliers appear with and without fog, so they look like garbage collection or noise on the shared machine rather than fog work, but they leave less headroom than the first measurement suggested. On Cloudflare the Workers metrics showed about 0.75 ms of CPU time during the owner's first deployed playtest on 2026-11-21 (Coral Strait, an unfinished match).
 - **Commands per turn:** two scripted players (greedy: capture, attack the best target, march on the HQ, build at every free Factory) played 1,252 commands over 120 turns on Twin Rivers against `wrangler dev`, each over its own WebSocket. The server's `/stats` count matched the client count. Humans plan differently from the script and maps with more Factories mean more units.
 - **First finished human match** (deployed, Coral Strait, by turn with a 10-minute deadline, 2026-11-21): a test game played to check the deployment, not a normal game, so its numbers are not representative. Red won on day 22 after 89 commands; the 42 completed turns averaged 2.1 commands (at most 4), about 6 rows written per turn. The capacity estimate above keeps the scripted 10.4 as the planning figure; recount from the logs of real matches.
 
@@ -176,6 +187,6 @@ To keep this cheap to add, `MatchRoom` talks to storage, sockets, and the alarm 
 
 ## Risks
 
-- **CPU time per command on the Free plan.** Workers Free allows 10 ms of CPU per HTTP invocation. I did not find a statement of how that applies to a Durable Object handling a WebSocket message on the Free plan. Measured locally in milestone 2 (above): at most 3.9 ms per command, including a 40×40 map with about 190 units and a reload after hibernation. On Cloudflare, the first deployed playtest showed about 0.75 ms in the Workers metrics, which is consistent with the local figures. If it is too slow, shrink the snapshot encoding first, then consider the $5 plan.
+- **CPU time per command on the Free plan.** Workers Free allows 10 ms of CPU per HTTP invocation. I did not find a statement of how that applies to a Durable Object handling a WebSocket message on the Free plan. Measured locally (above): medians of 0.3 to 3 ms per command, about twice as high with fog of war, and single outliers of about 7 ms on a 40×40 map with about 190 units, with and without fog. On Cloudflare, the first deployed playtest showed about 0.75 ms in the Workers metrics, which is consistent with the local figures. If it is too slow, shrink the snapshot encoding first, then consider the $5 plan.
 - **Write budget.** If real turns average far more than the 10 measured with scripted players, the daily turn capacity falls in proportion. Earliest signal: the command count logged per turn in the first playtests. Mitigation: write the snapshot only at end of turn and replay the log on wake.
 - **Link sharing is the only access control.** A leaked seat link gives away the seat. Acceptable among friends; accounts are the fix when strangers play.
