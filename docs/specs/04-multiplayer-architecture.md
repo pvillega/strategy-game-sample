@@ -75,11 +75,11 @@ type MatchInfo = {
 }
 ```
 
-The types live in `packages/protocol`. `POST /api/matches` takes `{ type, turnSeconds? }` and returns `{ matchId, tokens }`; `GET /api/matches/<id>/stats` returns `seq` and the commands per completed turn from the log.
+The types live in `packages/protocol`. `POST /api/matches` takes `{ map?, type, turnSeconds? }`, where `map` names a built-in map (Coral Strait by default), and returns `{ matchId, tokens }`; `GET /api/matches/<id>/stats` returns `seq` and the commands per completed turn from the log.
 
 - `seq` counts applied commands. A client that reconnects sends its `lastSeq`; the server replies with a fresh `welcome` containing the current view. Resending missed events is unnecessary because the view is complete.
 - `events` describes what the receiving player may see of a command's result: unit moved along these tiles, unit took this damage, property changed owner, turn passed. The room computes one filtered event list per seat.
-- **Decision (milestone 2):** `events` also carries the seat's view after the command. The client takes its state from the view and uses the events for the log, banners, and later animation, so it never re-runs rules to stay in step and cannot drift from the server. Without fog the view is the full state, about 5 KB on Twin Rivers and 32 KB on a 40×40 map with 190 units. If that becomes too much traffic, the client can apply events and the view can be dropped from `events`.
+- **Decision (milestone 2):** `events` also carries the seat's view after the command. The client takes its state from the view and uses the events for the log, banners, and later animation, so it never re-runs rules to stay in step and cannot drift from the server. Without fog the view is the full state minus other seats' submerged Submarines that none of the seat's units is next to, and events naming a unit the seat cannot see are dropped. The view is about 5 KB on Twin Rivers and 32 KB on a 40×40 map with 190 units. If that becomes too much traffic, the client can apply events and the view can be dropped from `events`.
 - A `PlayerView` is the state with hidden enemy units and hidden funds removed.
 - Chat, spectators, and draw offers are not in v1.
 
