@@ -372,4 +372,60 @@ describe("fog of war online", () => {
     const b = await blue.c.next("events")
     expect(b.events.map((e) => e.e)).toEqual(["moved", "ambushed"])
   })
+
+  it("refuses paths and builds for what the seat sees, never for a unit hidden from it", async () => {
+    const { matchId, tokens } = await createMatch({ type: "live", map: "Coral Strait", fog: true })
+    // Red's Light Tank at (11,1); Blue's Infantry two tiles west in Woods at (9,1), and a submerged Blue
+    // Submarine on Red's Port at (9,5). Red has no other units, so it sees neither.
+    await editState(matchId, (s) => {
+      s.tiles.splice(1 * s.width + 9, 3, "woods", "plains", "plains")
+      s.units.push({ id: 20, type: "LTK", owner: 0, col: 11, row: 1, hp: 100, fuel: 70, ammo: 9, ready: true })
+      s.units.push({ id: 21, type: "INF", owner: 1, col: 9, row: 1, hp: 100, fuel: 99, ammo: null, ready: true })
+      s.units.push({ id: 22, type: "SUB", owner: 1, col: 9, row: 5, hp: 100, fuel: 60, ammo: 6, ready: true, submerged: true })
+      s.players[0].funds = 0
+    })
+    const red = await seat(matchId, tokens[0])
+    const blue = await seat(matchId, tokens[1])
+    expect(red.welcome.view.units.map((u) => u.id)).toEqual([20])
+
+    // Each command is refused for a reason found later than the hidden unit, so judging it on the full
+    // state would give a different one: the path would be blocked, the Port occupied.
+    const through = [{ col: 11, row: 1 }, { col: 10, row: 1 }, { col: 9, row: 1 }, { col: 11, row: 1 }]
+    red.c.command(1, { c: "order", unit: 20, path: through, action: { a: "wait" } })
+    expect((await red.c.next("rejected")).reason).toBe("The path is not a chain of adjacent tiles")
+    red.c.command(2, { c: "order", unit: 20, path: through.slice(0, 3), action: { a: "attack", target: { col: 9, row: 0 } } })
+    expect((await red.c.next("rejected")).reason).toBe("There is no enemy unit there")
+    red.c.command(3, { c: "build", at: { col: 9, row: 5 }, type: "CRU" })
+    expect((await red.c.next("rejected")).reason).toBe("Not enough funds")
+
+    // With the funds, the build goes through and is blocked: nothing built, nothing spent, and only
+    // Red and the Submarine's owner hear of it.
+    await editState(matchId, (s) => void (s.players[0].funds = 30_000))
+    red.c.command(4, { c: "build", at: { col: 9, row: 5 }, type: "CRU" })
+    const r = await red.c.next("events", "rejected")
+    expect(r.t === "events" && r.events).toEqual([{ e: "buildBlocked", at: { col: 9, row: 5 } }])
+    expect(r.t === "events" && r.view.players[0].funds).toBe(30_000)
+    expect((await blue.c.next("events")).events).toEqual([{ e: "buildBlocked", at: { col: 9, row: 5 } }])
+  })
+
+  it("tells another seat its enemy's start-of-turn repairs by id, and the owner in creation order", async () => {
+    const { matchId, tokens } = await createMatch({ type: "live", map: "Coral Strait", fog: true })
+    // Two damaged Blue Infantry on Blue's HQ (17,13) and Factory (14,12), built in the opposite order of
+    // their ids, and a Red Infantry between them that sees both.
+    await editState(matchId, (s) => {
+      s.units = [
+        { id: 70, serial: 1, type: "INF", owner: 1, col: 17, row: 13, hp: 50, fuel: 99, ammo: null, ready: true },
+        { id: 60, serial: 2, type: "INF", owner: 1, col: 14, row: 12, hp: 50, fuel: 99, ammo: null, ready: true },
+        { id: 50, serial: 3, type: "INF", owner: 0, col: 16, row: 12, hp: 100, fuel: 99, ammo: null, ready: true },
+      ]
+      s.players[1].funds = 10_000
+    })
+    const red = await seat(matchId, tokens[0])
+    const blue = await seat(matchId, tokens[1])
+    expect(red.welcome.view.units.map((u) => u.id)).toEqual([50, 60, 70])
+    red.c.command(1, { c: "endTurn" })
+    const repairs = async (c: typeof red.c) => (await c.next("events")).events.flatMap((e) => (e.e === "repaired" ? [e.unit] : []))
+    expect(await repairs(red.c)).toEqual([60, 70])
+    expect(await repairs(blue.c)).toEqual([70, 60])
+  })
 })
