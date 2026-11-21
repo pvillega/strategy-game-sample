@@ -33,7 +33,7 @@ The roster is the 18 unit types of the first Advance Wars. Units introduced by l
 - **Move, Range, Vision.** All three count hex tiles. The source game counted squares, so each number reaches 50% more tiles here; see "What the hex grid changes" in `02-game-rules.md`.
 - **Range.** A range of 1 is a direct unit: it may move and then attack, and it counterattacks. A range such as 2–3 is an indirect unit: it attacks only if it has not moved this turn, and it never counterattacks. "–" means unarmed.
 - **Ammo.** Ammo counts shots of the primary weapon. "∞" means the unit's only weapon never runs out.
-- **Fuel/day.** Fuel burned at the start of the owner's turn, on top of 1 fuel per movement point spent. Only air and sea units pay it.
+- **Fuel/day.** Fuel burned at the start of the owner's turn, on top of 1 fuel per movement point spent. Only air and sea units pay it, and not on a turn they start on their owner's Airport or Port.
 - **Capture.** Only foot units (INF, BZK) capture properties.
 
 ## Terrain

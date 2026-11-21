@@ -1,13 +1,17 @@
-// Match state and the rules of docs/specs/02-game-rules.md for the milestone 1 land game.
+// Match state and the rules of docs/specs/02-game-rules.md, without fog of war.
 // Pure functions over plain data: the caller passes luck rolls in.
 import type { Action, Command, EliminationReason, GameEvent, Tile } from "@game/protocol"
 import { distance, neighbours, sameTile } from "./hex"
 import { validateMap, type MapFile } from "./map"
 import {
   CAPTURE_POINTS,
+  CARGO_SUPPLIERS,
   ENABLED_UNITS,
   MAX_HP,
   SERVICES,
+  SUB_HUNTERS,
+  SUPPLIERS,
+  UPKEEP_CLASSES,
   rules,
   shownHp,
   type PropertyType,
@@ -25,6 +29,10 @@ export interface Unit {
   fuel: number
   ammo: number | null
   ready: boolean
+  /** Carried units, on transports only. Cargo is not in `GameState.units` and does not occupy a tile. */
+  cargo?: Unit[]
+  /** On units that can dive (the Submarine) only. */
+  submerged?: boolean
 }
 
 export interface Property {
@@ -115,6 +123,55 @@ export function propertyAt(s: GameState, tile: Tile): Property | undefined {
   return s.properties.find((p) => sameTile(p, tile))
 }
 
+/** A unit by id, including cargo inside transports. */
+export function findUnit(s: GameState, id: number): Unit | undefined {
+  for (const unit of s.units) {
+    if (unit.id === id) return unit
+    const carried = unit.cargo?.find((c) => c.id === id)
+    if (carried) return carried
+  }
+  return undefined
+}
+
+export function cargoOf(unit: Unit): Unit[] {
+  return unit.cargo ?? []
+}
+
+/** Whether the unit may load into the transport: friendly, carries its class, and has room. */
+export function canLoad(unit: Unit, transport: Unit): boolean {
+  const cargo = unitType(transport).cargo
+  return (
+    transport !== unit &&
+    transport.owner === unit.owner &&
+    cargo !== undefined &&
+    cargo.classes.includes(unitType(unit).class) &&
+    cargoOf(transport).length < cargo.capacity
+  )
+}
+
+export function canDive(unit: Unit): boolean {
+  return unitType(unit).fuelPerDayHidden !== undefined
+}
+
+/**
+ * Whether a seat can see a unit with fog off: everything except an enemy submerged Submarine,
+ * which only that seat's units adjacent to it reveal.
+ */
+export function unitVisible(s: GameState, seat: number, unit: Unit): boolean {
+  if (unit.owner === seat || !unit.submerged) return true
+  return s.units.some((u) => u.owner === seat && distance(u, unit) === 1)
+}
+
+/** Units a player owns, counting cargo, for the unit cap. */
+export function unitCount(s: GameState, seat: number): number {
+  return s.units.filter((u) => u.owner === seat).reduce((n, u) => n + 1 + cargoOf(u).length, 0)
+}
+
+/** Friendly units next to `at` that a Supply order from there would refill. */
+export function supplyTargets(s: GameState, unit: Unit, at: Tile): Unit[] {
+  return s.units.filter((u) => u.owner === unit.owner && u.id !== unit.id && distance(u, at) === 1)
+}
+
 export interface Reach {
   cost: number
   /** Index of the previous tile on the cheapest path, or -1 at the start. */
@@ -161,14 +218,27 @@ export function pathTo(s: GameState, reach: Map<number, Reach>, tile: Tile): Til
   return path
 }
 
-/** Whether the unit may end its move on the tile: empty, its own tile, or a friendly unit it can join. */
+/** Whether the unit may end its move on the tile: empty, its own tile, or a friendly unit it can join or load into. */
 export function canEndOn(s: GameState, unit: Unit, tile: Tile): boolean {
   const occupant = unitAt(s, tile)
-  return !occupant || occupant === unit || canJoin(unit, occupant)
+  return !occupant || occupant === unit || canJoin(unit, occupant) || canLoad(unit, occupant)
 }
 
 function canJoin(unit: Unit, into: Unit): boolean {
-  return into !== unit && into.owner === unit.owner && into.type === unit.type && shownHp(into.hp) < 10
+  return (
+    into !== unit &&
+    into.owner === unit.owner &&
+    into.type === unit.type &&
+    shownHp(into.hp) < 10 &&
+    cargoOf(unit).length === 0 &&
+    cargoOf(into).length === 0
+  )
+}
+
+/** Whether the attacker has a usable weapon against the defender, which only CRU and SUB have against a submerged Submarine. */
+function canHit(attacker: Unit, defender: Unit): boolean {
+  if (defender.submerged && !SUB_HUNTERS.includes(attacker.type)) return false
+  return weapon(attacker.type, attacker.ammo, defender.type) !== null
 }
 
 function weapon(attackerType: string, ammo: number | null, defenderType: string) {
@@ -215,7 +285,7 @@ export function attackTargets(s: GameState, unit: Unit, from: Tile, moved: boole
   return s.units.filter((target) => {
     if (target.owner === unit.owner) return false
     const d = distance(from, target)
-    return d >= min && d <= max && weapon(unit.type, unit.ammo, target.type) !== null
+    return d >= min && d <= max && canHit(unit, target)
   })
 }
 
@@ -234,7 +304,7 @@ export function damagePreview(s: GameState, attacker: Unit, from: Tile, defender
   const max = damageOn(s, moved, defender, maxLuck)
   if (min === null || max === null) return null
   let counter: DamagePreview["counter"] = null
-  if (distance(from, defender) === 1 && isDirect(unitType(defender)) && defender.hp - min > 0) {
+  if (distance(from, defender) === 1 && isDirect(unitType(defender)) && canHit(defender, moved) && defender.hp - min > 0) {
     const at = (hp: number, luck: number) => combatDamage({ ...defender, hp }, moved, s.tiles[from.row * s.width + from.col], luck)
     const low = at(Math.max(1, defender.hp - max), 0)
     const high = at(defender.hp - min, maxLuck)
@@ -274,7 +344,7 @@ function validateBuild(s: GameState, seat: number, at: Tile, typeId: string): st
   if (type.builtAt !== property.type) return `${type.name} cannot be built at a ${property.type}`
   if (unitAt(s, at)) return "The property is occupied"
   if (s.players[seat].funds < type.cost) return "Not enough funds"
-  if (s.units.filter((u) => u.owner === seat).length >= s.settings.unitCap) return "Unit cap reached"
+  if (unitCount(s, seat) >= s.settings.unitCap) return "Unit cap reached"
   return null
 }
 
@@ -303,10 +373,25 @@ function validateOrder(s: GameState, seat: number, unitId: number, path: Tile[],
     if (!occupant || !canJoin(unit, occupant)) return "There is no damaged unit of the same type to join"
     return null
   }
+  if (action.a === "load") {
+    if (!occupant || !canLoad(unit, occupant)) return "There is no friendly transport with room for this unit"
+    return null
+  }
   if (occupant && occupant !== unit) return "The destination is occupied"
   switch (action.a) {
     case "wait":
       return null
+    case "supply":
+      if (!SUPPLIERS.includes(unit.type)) return `${type.name} cannot supply`
+      if (supplyTargets(s, unit, end).length === 0) return "There are no friendly units next to it"
+      return null
+    case "dive":
+    case "surface":
+      if (!canDive(unit)) return `${type.name} cannot dive`
+      if ((action.a === "dive") === !!unit.submerged) return action.a === "dive" ? "Already submerged" : "Already surfaced"
+      return null
+    case "unload":
+      return validateUnload(s, unit, end, action.drops)
     case "capture": {
       const property = propertyAt(s, end)
       if (!type.canCapture) return `${type.name} cannot capture`
@@ -322,6 +407,27 @@ function validateOrder(s: GameState, seat: number, unitId: number, path: Tile[],
     default:
       return "Unknown action"
   }
+}
+
+function validateUnload(s: GameState, transport: Unit, end: Tile, drops: { unit: number; to: Tile }[]): string | null {
+  if (!Array.isArray(drops) || drops.length === 0) return "Choose at least one unit to unload"
+  const used: Tile[] = []
+  for (const drop of drops) {
+    const cargo = cargoOf(transport).find((u) => u.id === drop.unit)
+    if (!cargo) return "That unit is not in this transport"
+    if (drops.filter((d) => d.unit === drop.unit).length > 1) return "A unit can be unloaded only once"
+    const type = unitType(cargo)
+    // The transport must stand on a tile its cargo could stand on, so a Landing Ship unloads only from a Shoal or Port.
+    if (terrainAt(s, end).moveCost[type.moveType] === undefined) return `${type.name} cannot be unloaded from ${terrainAt(s, end).name}`
+    if (!inBounds(s, drop.to) || distance(end, drop.to) !== 1) return "Units must be unloaded onto adjacent tiles"
+    if (terrainAt(s, drop.to).moveCost[type.moveType] === undefined) return `${type.name} cannot enter ${terrainAt(s, drop.to).name}`
+    // The transport's own starting tile is free once it has moved off it.
+    const occupant = unitAt(s, drop.to)
+    if (occupant && occupant.id !== transport.id) return "The drop tile is occupied"
+    if (used.some((t) => sameTile(t, drop.to))) return "Each unit needs its own tile"
+    used.push(drop.to)
+  }
+  return null
 }
 
 // ---- Applying commands ----
@@ -360,6 +466,8 @@ function addUnit(s: GameState, typeId: string, owner: number, at: Tile, ready: b
     ammo: type.ammo,
     ready,
   }
+  if (type.cargo) unit.cargo = []
+  if (type.fuelPerDayHidden !== undefined) unit.submerged = false
   s.units.push(unit)
   s.players[owner].hadUnit = true
   return unit
@@ -376,6 +484,19 @@ function removeUnit(s: GameState, unit: Unit) {
   vacate(s, unit)
 }
 
+/** Removes a unit and its cargo, which is lost with it. */
+function destroy(s: GameState, unit: Unit, events: GameEvent[], reason?: "fuel") {
+  removeUnit(s, unit)
+  events.push(reason ? { e: "destroyed", unit: unit.id, reason } : { e: "destroyed", unit: unit.id })
+  for (const cargo of cargoOf(unit)) events.push({ e: "destroyed", unit: cargo.id, reason: "transport" })
+}
+
+function resupply(unit: Unit) {
+  const type = unitType(unit)
+  unit.fuel = type.fuel
+  unit.ammo = type.ammo
+}
+
 function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, rolls: number[], events: GameEvent[]) {
   const unit = s.units.find((u) => u.id === unitId)!
   const type = unitType(unit)
@@ -383,14 +504,39 @@ function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, 
     const cost = path.slice(1).reduce((sum, t) => sum + terrainAt(s, t).moveCost[type.moveType]!, 0)
     vacate(s, unit)
     const end = path[path.length - 1]
-    unit.col = end.col
-    unit.row = end.row
+    for (const u of [unit, ...cargoOf(unit)]) {
+      u.col = end.col
+      u.row = end.row
+    }
     unit.fuel -= cost
     events.push({ e: "moved", unit: unit.id, path })
   }
   unit.ready = false
 
-  if (action.a === "join") {
+  if (action.a === "load") {
+    const transport = s.units.find((u) => u !== unit && sameTile(u, unit))!
+    s.units = s.units.filter((u) => u !== unit)
+    ;(transport.cargo ??= []).push(unit)
+    events.push({ e: "loaded", unit: unit.id, into: transport.id })
+  } else if (action.a === "unload") {
+    for (const drop of action.drops) {
+      const cargo = unit.cargo!.find((c) => c.id === drop.unit)!
+      unit.cargo = unit.cargo!.filter((c) => c !== cargo)
+      cargo.col = drop.to.col
+      cargo.row = drop.to.row
+      cargo.ready = false
+      s.units.push(cargo)
+      events.push({ e: "unloaded", unit: cargo.id, from: unit.id, to: { col: drop.to.col, row: drop.to.row } })
+    }
+    s.units.sort((a, b) => a.id - b.id)
+  } else if (action.a === "supply") {
+    const targets = supplyTargets(s, unit, unit)
+    for (const target of targets) resupply(target)
+    events.push({ e: "supplied", unit: unit.id, units: targets.map((u) => u.id) })
+  } else if (action.a === "dive" || action.a === "surface") {
+    unit.submerged = action.a === "dive"
+    events.push({ e: "submerged", unit: unit.id, submerged: unit.submerged })
+  } else if (action.a === "join") {
     const into = s.units.find((u) => u !== unit && sameTile(u, unit))!
     const hp = unit.hp + into.hp
     const refund = (Math.floor(Math.max(0, hp - MAX_HP) / 10) * type.cost) / 10
@@ -420,7 +566,7 @@ function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, 
     const target = unitAt(s, action.target)!
     const luck = (i: number) => (s.settings.luck ? (rolls[i] ?? 0) : 0)
     strike(s, unit, target, luck(0), false, events)
-    if (target.hp > 0 && distance(unit, target) === 1 && isDirect(unitType(target))) {
+    if (target.hp > 0 && distance(unit, target) === 1 && isDirect(unitType(target)) && canHit(target, unit)) {
       strike(s, target, unit, luck(1), true, events)
     }
   }
@@ -433,10 +579,7 @@ function strike(s: GameState, attacker: Unit, defender: Unit, luck: number, coun
   if (w.primary && attacker.ammo !== null) attacker.ammo--
   defender.hp = Math.max(0, defender.hp - damage)
   events.push({ e: "attacked", attacker: attacker.id, defender: defender.id, damage, hp: defender.hp, counter })
-  if (defender.hp === 0) {
-    removeUnit(s, defender)
-    events.push({ e: "destroyed", unit: defender.id })
-  }
+  if (defender.hp === 0) destroy(s, defender, events)
 }
 
 function becomeCity(s: GameState, property: Property) {
@@ -468,33 +611,56 @@ function checkRouts(s: GameState, events: GameEvent[]) {
 }
 
 function endTurn(s: GameState, events: GameEvent[]) {
-  let seat = s.activeSeat
+  // Fuel upkeep can rout the next player at the start of their turn; their turn then passes too.
   do {
-    seat = (seat + 1) % s.players.length
-    if (seat === 0) s.day++
-  } while (!s.players[seat].alive)
-  s.activeSeat = seat
-  startTurn(s, events)
+    let seat = s.activeSeat
+    do {
+      seat = (seat + 1) % s.players.length
+      if (seat === 0) s.day++
+    } while (!s.players[seat].alive)
+    s.activeSeat = seat
+    startTurn(s, events)
+    checkRouts(s, events)
+  } while (s.winner === null && !s.players[s.activeSeat].alive)
 }
 
-/** Income, resupply, repair, and ready, in that order, for the active seat. */
+/** Income, resupply, repair, fuel upkeep, and ready, in that order, for the active seat. */
 function startTurn(s: GameState, events: GameEvent[]) {
   const seat = s.activeSeat
   const player = s.players[seat]
   const income = s.settings.fundsPerProperty * s.properties.filter((p) => p.owner === seat).length
   player.funds += income
   events.push({ e: "turnStarted", seat, day: s.day, income })
-  for (const unit of s.units) {
-    if (unit.owner !== seat) continue
-    const type = unitType(unit)
+
+  const own = s.units.filter((u) => u.owner === seat)
+  const trucks = own.filter((u) => SUPPLIERS.includes(u.type))
+  const onProperty: Unit[] = []
+  const resupplied: number[] = []
+  for (const unit of own) {
     const property = propertyAt(s, unit)
-    if (property?.owner === seat && SERVICES[property.type].includes(type.class)) {
-      unit.fuel = type.fuel
-      unit.ammo = type.ammo
-      repair(s, unit, type, events)
+    if (property?.owner === seat && SERVICES[property.type].includes(unitType(unit).class)) onProperty.push(unit)
+    if (onProperty.includes(unit) || trucks.some((t) => distance(t, unit) === 1)) {
+      resupply(unit)
+      resupplied.push(unit.id)
     }
-    unit.ready = true
+    if (CARGO_SUPPLIERS.includes(unit.type)) {
+      for (const cargo of cargoOf(unit)) {
+        resupply(cargo)
+        resupplied.push(cargo.id)
+      }
+    }
   }
+  if (resupplied.length > 0) events.push({ e: "resupplied", units: resupplied })
+  for (const unit of onProperty) repair(s, unit, unitType(unit), events)
+
+  // Cargo pays no upkeep, and neither does a unit its owned Airport or Port just serviced.
+  for (const unit of own) {
+    const type = unitType(unit)
+    if (!UPKEEP_CLASSES.includes(type.class) || onProperty.includes(unit)) continue
+    unit.fuel = Math.max(0, unit.fuel - (unit.submerged ? type.fuelPerDayHidden! : type.fuelPerDay))
+    if (unit.fuel === 0) destroy(s, unit, events, "fuel")
+  }
+  for (const unit of s.units) if (unit.owner === seat) unit.ready = true
 }
 
 function repair(s: GameState, unit: Unit, type: UnitType, events: GameEvent[]) {

@@ -31,11 +31,11 @@ Done means: two people on different networks finish a match, including one of th
 
 ## Milestone 3: full roster and logistics
 
-- [ ] Fuel and ammo, daily fuel upkeep, crashes at zero fuel
-- [ ] Supply Truck, resupply on properties
-- [ ] Transports: load, unload, cargo lost with the transport
-- [ ] Air units and Airports; sea units, Ports, Shoals, Reefs; Submarine dive and surface
-- [ ] SAM Launcher, Gunship, Fighter, Bomber, Cruiser, Battleship, Landing Ship, Transport Heli
+- [x] Fuel and ammo, daily fuel upkeep, crashes at zero fuel
+- [x] Supply Truck, resupply on properties
+- [x] Transports: load, unload, cargo lost with the transport
+- [x] Air units and Airports; sea units, Ports, Shoals, Reefs; Submarine dive and surface
+- [x] SAM Launcher, Gunship, Fighter, Bomber, Cruiser, Battleship, Landing Ship, Transport Heli
 - [ ] Review move, range, and vision numbers against playtests on the hex grid, and update `data/rules-v1.json`
 
 Done means: all 18 units are buildable and every row of the damage table is reachable in play.

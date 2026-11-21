@@ -20,7 +20,10 @@ export interface UnitType {
   ammo: number | null
   fuel: number
   fuelPerDay: number
+  /** Fuel per day while submerged; only units that can dive have it. */
+  fuelPerDayHidden?: number
   canCapture?: boolean
+  cargo?: { capacity: number; classes: UnitClass[] }
 }
 
 export interface Terrain {
@@ -39,8 +42,17 @@ export interface Rules {
 
 export const rules: Rules = rulesV1 as unknown as Rules
 
-/** Milestone 1 plays the land game only; milestone 3 enables the rest of the roster. */
-export const ENABLED_UNITS = ["INF", "BZK", "SCT", "LTK", "HTK", "ART", "RKT", "FLK"]
+/** Every unit type of the Classic unit set. */
+export const ENABLED_UNITS = Object.keys(rules.units)
+
+/** Units with the Supply order; they also resupply adjacent units at the start of their owner's turn. */
+export const SUPPLIERS = ["SUP"]
+/** Transports that resupply their cargo at the start of their owner's turn. */
+export const CARGO_SUPPLIERS = ["CRU"]
+/** The only units that can attack a submerged Submarine. */
+export const SUB_HUNTERS = ["CRU", "SUB"]
+/** Classes that pay daily fuel upkeep and are destroyed at 0 fuel. */
+export const UPKEEP_CLASSES: UnitClass[] = ["heli", "plane", "ship"]
 
 export const PROPERTY_TYPES: PropertyType[] = ["hq", "city", "factory", "airport", "port"]
 

@@ -1,4 +1,4 @@
-// Hot-seat client for milestone 1: two players share one browser tab and take turns.
+// Hot-seat client: two players share one browser tab and take turns.
 // The engine owns every rule; this file draws the state, turns clicks into commands, and rolls luck.
 import type { Action, Command, GameEvent, Tile } from "@game/protocol"
 import {
@@ -6,10 +6,13 @@ import {
   apply,
   attackTargets,
   canEndOn,
+  cargoOf,
   createGame,
   damagePreview,
   distance,
+  findUnit,
   inBounds,
+  neighbours,
   luckRollsNeeded,
   pathTo,
   pixelToTile,
@@ -22,13 +25,17 @@ import {
   tileToPixel,
   unitAt,
   unitType,
+  unitVisible,
   validate,
   type GameState,
   type MapFile,
   type Reach,
   type Unit,
 } from "@game/engine"
+import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
+
+const MAPS = [coralStrait, twinRivers] as MapFile[]
 
 const SEAT_NAMES = ["Red", "Blue", "Green", "Yellow"]
 const SEAT_COLORS = ["#d9534f", "#4a7fd9", "#4caf50", "#e0b020"]
@@ -52,9 +59,13 @@ type Mode =
   | { k: "selected"; unit: Unit; reach: Map<number, Reach> }
   | { k: "actions"; unit: Unit; path: Tile[] }
   | { k: "target"; unit: Unit; path: Tile[]; targets: Unit[] }
+  /** Choosing where to drop `cargo`; `drops` are the drops already chosen for this Unload. */
+  | { k: "drop"; unit: Unit; path: Tile[]; drops: Drop[]; cargo: Unit; tiles: Tile[] }
   | { k: "build"; at: Tile }
 
-let state: GameState = createGame(twinRivers as MapFile)
+type Drop = { unit: number; to: Tile }
+
+let state: GameState = createGame(MAPS[0])
 let mode: Mode = { k: "idle" }
 let hover: Tile | null = null
 
@@ -66,6 +77,7 @@ const tooltip = $("#tooltip")
 const banner = $("#banner")
 const logList = $("#log")
 const endTurnButton = $<HTMLButtonElement>("#end-turn")
+const mapChoice = $<HTMLSelectElement>("#map-choice")
 
 // ---- Geometry ----
 
@@ -74,14 +86,26 @@ const PAD = 12
 const HEX_W = Math.sqrt(3) * SIZE
 const X0 = PAD + HEX_W / 2
 const Y0 = PAD + SIZE
-const cssWidth = Math.ceil(PAD * 2 + HEX_W * (state.width + 0.5))
-const cssHeight = Math.ceil(PAD * 2 + SIZE * 2 + SIZE * 1.5 * (state.height - 1))
-const dpr = window.devicePixelRatio || 1
-canvas.width = cssWidth * dpr
-canvas.height = cssHeight * dpr
-canvas.style.width = `${cssWidth}px`
-canvas.style.height = `${cssHeight}px`
-ctx.scale(dpr, dpr)
+let cssWidth = 0
+let cssHeight = 0
+
+/** Sizes the canvas to the current map. */
+function fitCanvas() {
+  cssWidth = Math.ceil(PAD * 2 + HEX_W * (state.width + 0.5))
+  cssHeight = Math.ceil(PAD * 2 + SIZE * 2 + SIZE * 1.5 * (state.height - 1))
+  const dpr = window.devicePixelRatio || 1
+  canvas.width = cssWidth * dpr
+  canvas.height = cssHeight * dpr
+  canvas.style.width = `${cssWidth}px`
+  canvas.style.height = `${cssHeight}px`
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+}
+
+/** The unit on a tile as the active player sees it: enemy submerged Submarines are hidden unless adjacent to one of theirs. */
+function visibleUnitAt(t: Tile): Unit | undefined {
+  const unit = unitAt(state, t)
+  return unit && unitVisible(state, state.activeSeat, unit) ? unit : undefined
+}
 
 const key = (t: Tile) => t.row * state.width + t.col
 
@@ -169,6 +193,18 @@ function drawTerrain(t: Tile) {
       ctx.rect(x - 7, y - 10, 14, 16)
       ctx.rect(x - 1, y - 20, 2, 10)
       ctx.rect(x + 1, y - 20, 8, 5)
+    } else if (property.type === "airport") {
+      ctx.rect(x - 11, y - 2, 22, 8)
+      ctx.rect(x - 3, y - 14, 6, 12)
+      ctx.moveTo(x - 9, y - 9)
+      ctx.lineTo(x + 9, y - 9)
+    } else if (property.type === "port") {
+      ctx.moveTo(x - 11, y - 2)
+      ctx.lineTo(x + 11, y - 2)
+      ctx.lineTo(x + 7, y + 6)
+      ctx.lineTo(x - 7, y + 6)
+      ctx.closePath()
+      ctx.rect(x - 2, y - 14, 4, 12)
     } else {
       ctx.moveTo(x - 8, y - 4)
       ctx.lineTo(x, y - 12)
@@ -200,11 +236,15 @@ function drawUnit(unit: Unit, at: Tile) {
   const r = SIZE * 0.58
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.globalAlpha = unit.submerged ? 0.55 : 1
   ctx.fillStyle = SEAT_COLORS[unit.owner]
   ctx.fill()
+  ctx.globalAlpha = 1
   ctx.lineWidth = 2
   ctx.strokeStyle = "#111"
+  ctx.setLineDash(unit.submerged ? [4, 3] : [])
   ctx.stroke()
+  ctx.setLineDash([])
   ctx.font = "bold 11px system-ui"
   ctx.textAlign = "center"
   ctx.textBaseline = "middle"
@@ -222,6 +262,23 @@ function drawUnit(unit: Unit, at: Tile) {
     ctx.fillRect(x + r - 8, y + r - 10, 13, 13)
     ctx.fillStyle = "#fff"
     ctx.fillText(String(hp), x + r - 1.5, y + r - 3)
+  }
+  // Top-left badge: cargo count on transports. Bottom-left: low fuel (F) or ammo (A), as in the source games.
+  const cargo = cargoOf(unit).length
+  if (cargo > 0) {
+    ctx.fillStyle = "#f0e6c0"
+    ctx.fillRect(x - r - 5, y - r - 3, 13, 13)
+    ctx.fillStyle = "#111"
+    ctx.fillText(String(cargo), x - r + 1.5, y - r + 4)
+  }
+  const type = unitType(unit)
+  const lowFuel = unit.fuel <= Math.max(type.fuel / 5, type.fuelPerDay * 2)
+  const lowAmmo = unit.ammo !== null && type.ammo !== null && unit.ammo <= Math.floor(type.ammo / 3)
+  if (lowFuel || lowAmmo) {
+    ctx.fillStyle = "#e0b020"
+    ctx.fillRect(x - r - 5, y + r - 10, 13, 13)
+    ctx.fillStyle = "#111"
+    ctx.fillText(lowFuel ? "F" : "A", x - r + 1.5, y + r - 3)
   }
   ctx.textBaseline = "alphabetic"
 }
@@ -259,19 +316,26 @@ function draw() {
       }
     }
     if (mode.k === "selected" && hover && reach.has(key(hover))) drawPath(pathTo(state, reach, hover)!)
-  } else if (mode.k === "actions" || mode.k === "target") {
+  } else if (mode.k === "actions" || mode.k === "target" || mode.k === "drop") {
     drawPath(mode.path)
     if (mode.k === "target") for (const t of mode.targets) fillHex(t, "rgb(230 50 50 / 50%)", 1)
+    if (mode.k === "drop") for (const t of mode.tiles) fillHex(t, "rgb(120 220 255 / 45%)", 1)
   } else if (mode.k === "build") {
     fillHex(mode.at, "rgb(255 255 255 / 35%)", 1)
   }
 
-  const moving = mode.k === "actions" || mode.k === "target" ? mode : null
+  const moving = mode.k === "actions" || mode.k === "target" || mode.k === "drop" ? mode : null
   for (const unit of state.units) {
     if (moving && unit.id === moving.unit.id) continue
+    if (!unitVisible(state, state.activeSeat, unit)) continue
     drawUnit(unit, unit)
   }
   if (moving) drawUnit(moving.unit, moving.path[moving.path.length - 1])
+  if (mode.k === "drop") {
+    ctx.globalAlpha = 0.6
+    for (const d of mode.drops) drawUnit(findUnit(state, d.unit)!, d.to)
+    ctx.globalAlpha = 1
+  }
 
   if (hover) {
     hexPath(hover, 1)
@@ -311,16 +375,19 @@ function renderInfo() {
     html += `<dt>Capture</dt><dd>${property.capture} / 20</dd>`
   }
   html += "</dl>"
-  const unit = unitAt(state, tile)
+  const unit = visibleUnitAt(tile)
   if (unit) {
     const type = unitType(unit)
+    const cargo = cargoOf(unit)
     html += `<h2>${dot(unit.owner)}${type.name}</h2><dl>
       <dt>HP</dt><dd>${shownHp(unit.hp)} (${unit.hp} / 100)</dd>
       <dt>Move</dt><dd>${type.move} (${type.moveType})</dd>
       <dt>Range</dt><dd>${type.range ? (type.range[0] === type.range[1] ? type.range[0] : type.range.join("–")) : "unarmed"}</dd>
       <dt>Vision</dt><dd>${type.vision}</dd>
-      <dt>Ammo</dt><dd>${unit.ammo === null ? "∞" : `${unit.ammo} / ${type.ammo}`}</dd>
-      <dt>Fuel</dt><dd>${unit.fuel} / ${type.fuel}</dd>
+      <dt>Ammo</dt><dd>${!type.range ? "–" : unit.ammo === null ? "∞" : `${unit.ammo} / ${type.ammo}`}</dd>
+      <dt>Fuel</dt><dd>${unit.fuel} / ${type.fuel}${type.fuelPerDay ? ` (−${unit.submerged ? type.fuelPerDayHidden : type.fuelPerDay}/day)` : ""}</dd>
+      ${type.cargo ? `<dt>Cargo</dt><dd>${cargo.length ? cargo.map((c) => `${unitType(c).name} (${shownHp(c.hp)})`).join(", ") : "empty"} · ${cargo.length}/${type.cargo.capacity}</dd>` : ""}
+      ${unit.submerged !== undefined ? `<dt>Depth</dt><dd>${unit.submerged ? "Submerged" : "Surfaced"}</dd>` : ""}
       <dt>Status</dt><dd>${unit.owner !== state.activeSeat ? "Waiting" : unit.ready ? "Ready" : "Done"}</dd>
     </dl>`
   }
@@ -410,7 +477,7 @@ function rollLuck(): number {
 }
 
 function describe(e: GameEvent, before: GameState): string | null {
-  const unit = (id: number) => state.units.find((u) => u.id === id) ?? before.units.find((u) => u.id === id)!
+  const unit = (id: number) => findUnit(state, id) ?? findUnit(before, id)!
   const name = (id: number) => `${SEAT_NAMES[unit(id).owner]} ${rules.units[unit(id).type].name}`
   switch (e.e) {
     case "moved":
@@ -418,7 +485,17 @@ function describe(e: GameEvent, before: GameState): string | null {
     case "attacked":
       return `${name(e.attacker)} ${e.counter ? "counterattacks" : "attacks"} ${name(e.defender)}: ${e.damage} damage, ${e.hp} HP left`
     case "destroyed":
-      return `${name(e.unit)} destroyed`
+      return `${name(e.unit)} ${e.reason === "fuel" ? "ran out of fuel and crashed" : e.reason === "transport" ? "lost with its transport" : "destroyed"}`
+    case "loaded":
+      return `${name(e.unit)} boards the ${rules.units[unit(e.into).type].name}`
+    case "unloaded":
+      return `${name(e.unit)} unloaded at (${e.to.col},${e.to.row})`
+    case "supplied":
+      return `${name(e.unit)} resupplies ${e.units.length} unit${e.units.length === 1 ? "" : "s"}`
+    case "resupplied":
+      return `${e.units.length} unit${e.units.length === 1 ? "" : "s"} resupplied`
+    case "submerged":
+      return `${name(e.unit)} ${e.submerged ? "dives" : "surfaces"}`
     case "captureProgress":
       return `Capturing (${e.at.col},${e.at.row}): ${e.points} points left`
     case "captured":
@@ -462,14 +539,14 @@ function order(unit: Unit, path: Tile[], action: Action) {
 
 function selectAt(t: Tile) {
   hideMenu()
-  const unit = unitAt(state, t)
+  const unit = visibleUnitAt(t)
   if (unit) {
     const reach = reachable(state, unit)
     mode = unit.owner === state.activeSeat && unit.ready ? { k: "selected", unit, reach } : { k: "inspect", unit, reach }
     return
   }
   const property = propertyAt(state, t)
-  if (property && property.owner === state.activeSeat && property.type === "factory") {
+  if (property && property.owner === state.activeSeat && ["factory", "airport", "port"].includes(property.type)) {
     openBuild(t)
     return
   }
@@ -494,15 +571,52 @@ function openActions(unit: Unit, path: Tile[]) {
     })
   }
   if (ok({ a: "capture" })) items.push({ label: "Capture", run: () => order(unit, path, { a: "capture" }) })
+  if (ok({ a: "load" })) items.push({ label: "Load", run: () => order(unit, path, { a: "load" }) })
   if (ok({ a: "join" })) items.push({ label: "Join", run: () => order(unit, path, { a: "join" }) })
+  if (cargoOf(unit).some((c) => dropTiles(unit, path, [], c).length > 0)) items.push({ label: "Unload", run: () => openUnload(unit, path, []) })
+  if (ok({ a: "supply" })) items.push({ label: "Supply", run: () => order(unit, path, { a: "supply" }) })
+  if (ok({ a: "dive" })) items.push({ label: "Dive", run: () => order(unit, path, { a: "dive" }) })
+  if (ok({ a: "surface" })) items.push({ label: "Surface", run: () => order(unit, path, { a: "surface" }) })
   if (ok({ a: "wait" })) items.push({ label: "Wait", run: () => order(unit, path, { a: "wait" }) })
   mode = { k: "actions", unit, path }
   showMenu(end, items)
 }
 
+/** Tiles where `cargo` can be dropped, on top of the drops already chosen. */
+function dropTiles(unit: Unit, path: Tile[], drops: Drop[], cargo: Unit): Tile[] {
+  return neighbours(path[path.length - 1]).filter(
+    (to) =>
+      inBounds(state, to) &&
+      validate(state, state.activeSeat, { c: "order", unit: unit.id, path, action: { a: "unload", drops: [...drops, { unit: cargo.id, to }] } }) === null,
+  )
+}
+
+/** Lists the cargo still to drop; picking one shows where it can go. Once a drop is chosen, Done unloads. */
+function openUnload(unit: Unit, path: Tile[], drops: Drop[]) {
+  const remaining = cargoOf(unit).filter((c) => !drops.some((d) => d.unit === c.id))
+  const items: MenuItem[] = remaining.map((cargo) => {
+    const tiles = dropTiles(unit, path, drops, cargo)
+    return {
+      label: `Drop ${unitType(cargo).name}`,
+      detail: `HP ${shownHp(cargo.hp)}`,
+      disabled: tiles.length === 0,
+      run: () => {
+        mode = { k: "drop", unit, path, drops, cargo, tiles }
+        hideMenu()
+        render()
+      },
+    }
+  })
+  if (drops.length > 0) items.push({ label: "Done", run: () => order(unit, path, { a: "unload", drops }) })
+  mode = { k: "actions", unit, path }
+  showMenu(path[path.length - 1], items)
+  render()
+}
+
 function openBuild(at: Tile) {
   const seat = state.activeSeat
-  const items = ENABLED_UNITS.filter((id) => rules.units[id].builtAt === "factory").map((id) => ({
+  const builds = propertyAt(state, at)!.type
+  const items = ENABLED_UNITS.filter((id) => rules.units[id].builtAt === builds).map((id) => ({
     label: rules.units[id].name,
     detail: money(rules.units[id].cost),
     disabled: validate(state, seat, { c: "build", at, type: id }) !== null,
@@ -512,10 +626,10 @@ function openBuild(at: Tile) {
   showMenu(at, items)
 }
 
-/** Steps back one stage: target → actions → selected → nothing. */
+/** Steps back one stage: target or drop → actions → selected → nothing. */
 function back() {
   hideMenu()
-  if (mode.k === "target") {
+  if (mode.k === "target" || mode.k === "drop") {
     openActions(mode.unit, mode.path)
   } else if (mode.k === "actions") {
     mode = { k: "selected", unit: mode.unit, reach: reachable(state, mode.unit) }
@@ -541,6 +655,18 @@ canvas.addEventListener("click", (ev) => {
     case "actions":
       back()
       return
+    case "drop": {
+      const { unit, path, drops, cargo } = mode
+      if (!mode.tiles.some((d) => sameTile(d, t))) {
+        openUnload(unit, path, drops)
+        break
+      }
+      const next = [...drops, { unit: cargo.id, to: t }]
+      const more = cargoOf(unit).some((c) => !next.some((d) => d.unit === c.id) && dropTiles(unit, path, next, c).length > 0)
+      if (more) openUnload(unit, path, next)
+      else order(unit, path, { a: "unload", drops: next })
+      break
+    }
     case "target": {
       const target = mode.targets.find((u) => sameTile(u, t))
       if (target) order(mode.unit, mode.path, { a: "attack", target: t })
@@ -588,12 +714,17 @@ function showGameOver(events: GameEvent[]) {
 }
 
 function newMatch() {
-  state = createGame(twinRivers as MapFile)
+  state = createGame(MAPS[Number(mapChoice.value)])
+  fitCanvas()
   mode = { k: "idle" }
   logList.replaceChildren()
   addLog(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(state.players[0].funds)}`)
   showBanner(`Day 1 · ${SEAT_NAMES[0]}'s turn`, SEAT_COLORS[0])
   render()
 }
+
+for (const [i, map] of MAPS.entries()) mapChoice.add(new Option(map.name, String(i)))
+mapChoice.addEventListener("change", newMatch)
+$("#new-match").addEventListener("click", newMatch)
 
 newMatch()

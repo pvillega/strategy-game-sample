@@ -76,7 +76,7 @@ At the start of a player's turn, in this order:
 1. **Income.** Add `fundsPerProperty × (owned HQ, City, Factory, Airport, Port count)` to the player's funds.
 2. **Resupply.** Each of the player's units standing on an owned property that services its class gets full fuel and ammo. So does each unit adjacent to one of the player's Supply Trucks, and each Heli carried by one of the player's Cruisers.
 3. **Repair.** Each unit resupplied by a property in step 2 regains up to 20 HP, capped at 100. The cost is 10% of the unit's price for each point its shown HP rises, so topping up a unit that already shows 10 is free. If the player cannot pay, try a 10 HP repair on the same terms; if that is also unaffordable, do not repair. Units are processed in the order they were created.
-4. **Fuel upkeep.** Each air and sea unit loses its fuel-per-day amount (the submerged amount for a submerged Submarine), to a minimum of 0. A unit left at 0 fuel is destroyed, along with any cargo.
+4. **Fuel upkeep.** Each air and sea unit not resupplied by a property in step 2 loses its fuel-per-day amount (the submerged amount for a submerged Submarine), to a minimum of 0. A unit left at 0 fuel is destroyed, along with any cargo.
 5. **Ready.** All the player's units become ready.
 
 During the turn the player may, in any order, give each ready unit one order and build at each owned production property. The turn ends when the player ends it or the deadline passes.

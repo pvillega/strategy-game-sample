@@ -1,10 +1,10 @@
 # Strategy game
 
-A browser strategy game in the style of Nintendo's Wars series, on a hex grid. The specs are in [`docs/specs`](docs/specs/README.md); milestone 1 of [`05-roadmap.md`](docs/specs/05-roadmap.md) is built: the land game for two players taking turns in one browser tab.
+A browser strategy game in the style of Nintendo's Wars series, on a hex grid. The specs are in [`docs/specs`](docs/specs/README.md); milestones 1 and 3 of [`05-roadmap.md`](docs/specs/05-roadmap.md) are built: the full 18-unit roster with fuel, ammo, supply, transports, and submarines, for two players taking turns in one browser tab.
 
 ```sh
 pnpm install
-pnpm dev        # the hot-seat game on the built-in map, maps/twin-rivers.json
+pnpm dev        # the hot-seat game on maps/coral-strait.json (land, air, sea) or maps/twin-rivers.json (land)
 pnpm test       # engine tests, including the worked examples from the specs
 pnpm typecheck
 ```

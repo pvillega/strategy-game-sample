@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest"
 import twinRivers from "../../../maps/twin-rivers.json"
-import type { Command } from "@game/protocol"
+import coralStrait from "../../../maps/coral-strait.json"
+import type { Action, Command, Tile } from "@game/protocol"
 import {
   apply,
+  attackTargets,
   combatDamage,
   createGame,
   distance,
+  findUnit,
   neighbours,
   pixelToTile,
   rules,
   tileToPixel,
+  unitCount,
+  unitVisible,
   validate,
   validateMap,
   type GameState,
@@ -33,10 +38,36 @@ function testMap(overrides: Partial<MapFile> = {}): MapFile {
 }
 
 function place(s: GameState, type: string, owner: number, col: number, row: number, hp = 100): Unit {
-  const unit = { id: s.nextUnitId++, type, owner, col, row, hp, fuel: 99, ammo: rules.units[type].ammo, ready: true }
+  const unit: Unit = { id: s.nextUnitId++, type, owner, col, row, hp, fuel: rules.units[type].fuel, ammo: rules.units[type].ammo, ready: true }
+  if (rules.units[type].cargo) unit.cargo = []
   s.units.push(unit)
   s.players[owner].hadUnit = true
   return unit
+}
+
+/** Puts a unit straight into a transport, as a Load order would. */
+function carry(s: GameState, transport: Unit, type: string): Unit {
+  const unit = place(s, type, transport.owner, transport.col, transport.row)
+  s.units = s.units.filter((u) => u !== unit)
+  transport.cargo!.push(unit)
+  return unit
+}
+
+function setTiles(s: GameState, id: string, tiles: [number, number][]) {
+  for (const [col, row] of tiles) s.tiles[row * s.width + col] = id
+}
+
+const t = (col: number, row: number): Tile => ({ col, row })
+const order = (unit: Unit, path: [number, number][], action: Action): Command => ({
+  c: "order",
+  unit: unit.id,
+  path: path.map(([col, row]) => t(col, row)),
+  action,
+})
+const endTurns = (s: GameState, n: number) => {
+  let events: ReturnType<typeof apply>["events"] = []
+  for (let i = 0; i < n; i++) ({ state: s, events } = apply(s, { c: "endTurn" }))
+  return { state: s, events }
 }
 
 describe("hex grid", () => {
@@ -96,8 +127,30 @@ describe("combat formula", () => {
 })
 
 describe("maps", () => {
-  it("accepts the built-in map", () => {
+  it("accepts the built-in maps", () => {
     expect(validateMap(twinRivers as MapFile)).toEqual([])
+    expect(validateMap(coralStrait as MapFile)).toEqual([])
+  })
+
+  it("gives every seat on Coral Strait a Factory, Airport, and Port, with the Ports joined by sea", () => {
+    const map = coralStrait as MapFile
+    const owned = (seat: number, type: string) => map.properties.filter((p) => p.owner === seat && p.type === type)
+    for (const seat of [0, 1]) for (const type of ["factory", "airport", "port"]) expect(owned(seat, type).length).toBeGreaterThan(0)
+    // Flood fill over tiles a sea unit can enter, from seat 0's Port.
+    const sea = (t: Tile) => rules.terrain[map.tiles[t.row * map.width + t.col]].moveCost.sea !== undefined
+    const seen = new Set<string>()
+    const open: Tile[] = [owned(0, "port")[0]]
+    while (open.length > 0) {
+      const t = open.pop()!
+      if (seen.has(`${t.col},${t.row}`)) continue
+      seen.add(`${t.col},${t.row}`)
+      for (const n of neighbours(t)) if (n.col >= 0 && n.row >= 0 && n.col < map.width && n.row < map.height && sea(n)) open.push(n)
+    }
+    const port1 = owned(1, "port")[0]
+    expect(seen.has(`${port1.col},${port1.row}`)).toBe(true)
+    // Shoals and Reefs, so Landing Ships can land and Reefs give cover.
+    expect(map.tiles).toContain("shoal")
+    expect(map.tiles).toContain("reef")
   })
 
   it("rejects a map breaking each validation rule", () => {
@@ -243,10 +296,229 @@ describe("turns and orders", () => {
     const build = (type: string) => validate(s, 0, { c: "build", at: { col: 2, row: 0 }, type })
     expect(build("INF")).toBeNull()
     expect(build("LTK")).toMatch(/funds/)
-    expect(build("FTR")).toMatch(/not available/)
+    expect(build("FTR")).toMatch(/cannot be built at a factory/)
     expect(validate(s, 0, { c: "build", at: { col: 5, row: 7 }, type: "INF" })).toMatch(/own/)
     const { state } = apply(s, { c: "build", at: { col: 2, row: 0 }, type: "INF" })
     expect(state.units[0]).toMatchObject({ type: "INF", owner: 0, hp: 100, ready: false })
     expect(state.players[0].funds).toBe(1000)
+  })
+})
+
+describe("fuel, ammo, and supply", () => {
+  it("burns daily fuel for air and sea units and destroys them at zero, with their cargo", () => {
+    const s = createGame(testMap())
+    setTiles(s, "sea", [[6, 3], [6, 2]])
+    const fighter = place(s, "FTR", 0, 1, 3)
+    fighter.fuel = 5
+    const heli = place(s, "THL", 0, 2, 3)
+    heli.fuel = 2
+    const cargo = carry(s, heli, "INF")
+    const gunship = place(s, "GUN", 0, 3, 3)
+    gunship.fuel = 10
+    const sub = place(s, "SUB", 0, 6, 3)
+    Object.assign(sub, { fuel: 10, submerged: true })
+    const cruiser = place(s, "CRU", 0, 6, 2)
+    cruiser.fuel = 10
+    const tank = place(s, "LTK", 0, 1, 5)
+    tank.fuel = 10
+
+    const { state, events } = endTurns(s, 2)
+    expect(events.filter((e) => e.e === "destroyed")).toEqual([
+      { e: "destroyed", unit: fighter.id, reason: "fuel" },
+      { e: "destroyed", unit: heli.id, reason: "fuel" },
+      { e: "destroyed", unit: cargo.id, reason: "transport" },
+    ])
+    const fuel = (u: Unit) => findUnit(state, u.id)?.fuel
+    expect([fuel(gunship), fuel(sub), fuel(cruiser), fuel(tank)]).toEqual([8, 5, 9, 10])
+    expect(findUnit(state, cargo.id)).toBeUndefined()
+  })
+
+  it("lets a Supply Truck refill adjacent units by order and at the start of its owner's turn", () => {
+    let s = createGame(testMap())
+    const truck = place(s, "SUP", 0, 3, 3)
+    const tank = place(s, "LTK", 0, 4, 3, 50)
+    Object.assign(tank, { ammo: 0, fuel: 10 })
+    const far = place(s, "ART", 0, 6, 3)
+    far.ammo = 0
+    const inf = place(s, "INF", 0, 1, 1)
+    expect(validate(s, 0, order(inf, [[1, 1]], { a: "supply" }))).toMatch(/cannot supply/)
+    const lone = place(s, "SUP", 0, 6, 6)
+    expect(validate(s, 0, order(lone, [[6, 6]], { a: "supply" }))).toMatch(/no friendly units/)
+
+    const result = apply(s, order(truck, [[3, 3]], { a: "supply" }))
+    expect(result.events).toContainEqual({ e: "supplied", unit: truck.id, units: [tank.id] })
+    s = result.state
+    expect(findUnit(s, tank.id)).toMatchObject({ ammo: 9, fuel: 70, hp: 50 })
+    expect(findUnit(s, far.id)!.ammo).toBe(0)
+
+    // Start of turn: the Bazooka next to the truck is refilled but not repaired; the Fighter on a
+    // Factory is not serviced there; the Gunship carried by a Cruiser is refilled.
+    const bazooka = place(s, "BZK", 0, 2, 3, 50)
+    bazooka.ammo = 0
+    const fighter = place(s, "FTR", 0, 2, 0)
+    fighter.ammo = 0
+    setTiles(s, "sea", [[6, 5]])
+    const cruiser = place(s, "CRU", 0, 6, 5)
+    const gunship = carry(s, cruiser, "GUN")
+    gunship.ammo = 0
+    s = endTurns(s, 2).state
+    expect(findUnit(s, bazooka.id)).toMatchObject({ ammo: 3, hp: 50 })
+    expect(findUnit(s, fighter.id)!.ammo).toBe(0)
+    expect(findUnit(s, gunship.id)!.ammo).toBe(6)
+  })
+
+  it("refuels and repairs air units on an owned Airport only, which also spares them upkeep", () => {
+    const map = testMap()
+    map.tiles[0 * 8 + 4] = "airport"
+    map.tiles[3 * 8 + 6] = "airport"
+    map.properties.push({ col: 4, row: 0, type: "airport", owner: 0 }, { col: 6, row: 3, type: "airport", owner: null })
+    let s = createGame(map)
+    const bomber = place(s, "BMR", 0, 4, 0, 50)
+    Object.assign(bomber, { ammo: 0, fuel: 20 })
+    const neutral = place(s, "BMR", 0, 6, 3, 50)
+    Object.assign(neutral, { ammo: 0, fuel: 20 })
+    s.players[0].funds = 100000
+    s = endTurns(s, 2).state
+    // Refilled to 99 with no upkeep; repaired 20 HP for 2 × 2,200.
+    expect(findUnit(s, bomber.id)).toMatchObject({ ammo: 9, fuel: 99, hp: 70 })
+    // A neutral Airport services nothing: 5 upkeep, no refill or repair.
+    expect(findUnit(s, neutral.id)).toMatchObject({ ammo: 0, fuel: 15, hp: 50 })
+  })
+})
+
+describe("transports", () => {
+  it("loads a unit it can carry, moves its cargo with it, and unloads onto adjacent tiles", () => {
+    let s = createGame(testMap())
+    const heli = place(s, "THL", 0, 3, 3)
+    const inf = place(s, "INF", 0, 3, 5)
+    const tank = place(s, "LTK", 0, 4, 2)
+    expect(validate(s, 0, order(tank, [[4, 2], [3, 3]], { a: "load" }))).toMatch(/no friendly transport/)
+    expect(validate(s, 0, order(inf, [[3, 5], [3, 4], [3, 3]], { a: "wait" }))).toMatch(/occupied/)
+    const loaded = apply(s, order(inf, [[3, 5], [3, 4], [3, 3]], { a: "load" }))
+    expect(loaded.events).toContainEqual({ e: "loaded", unit: inf.id, into: heli.id })
+    s = loaded.state
+    expect(s.units.some((u) => u.id === inf.id)).toBe(false)
+    expect(unitCount(s, 0)).toBe(3)
+    // Full: a second Infantry cannot load.
+    const inf2 = place(s, "INF", 0, 2, 3)
+    expect(validate(s, 0, order(inf2, [[2, 3], [3, 3]], { a: "load" }))).toMatch(/no friendly transport/)
+
+    s = endTurns(s, 2).state
+    const fly = (to: [number, number]) => order(heli, [[3, 3], [4, 3]], { a: "unload", drops: [{ unit: inf.id, to: t(...to) }] })
+    expect(validate(s, 0, fly([7, 3]))).toMatch(/adjacent/)
+    expect(validate(s, 0, fly([4, 2]))).toMatch(/occupied/)
+    const dropped = apply(s, fly([5, 3]))
+    expect(dropped.events).toContainEqual({ e: "unloaded", unit: inf.id, from: heli.id, to: t(5, 3) })
+    expect(findUnit(dropped.state, inf.id)).toMatchObject({ col: 5, row: 3, ready: false })
+    expect(findUnit(dropped.state, heli.id)!.cargo).toEqual([])
+  })
+
+  it("unloads a Landing Ship only from a tile its cargo could stand on", () => {
+    const s = createGame(testMap())
+    setTiles(s, "sea", [[3, 2], [4, 2], [5, 2]])
+    setTiles(s, "shoal", [[2, 2]])
+    const ship = place(s, "LSH", 0, 4, 2)
+    const tank = carry(s, ship, "LTK")
+    const inf = carry(s, ship, "INF")
+    const drops = [{ unit: tank.id, to: t(4, 1) }]
+    expect(validate(s, 0, order(ship, [[4, 2]], { a: "unload", drops }))).toMatch(/cannot be unloaded from Sea/)
+    const both = [
+      { unit: tank.id, to: t(1, 1) },
+      { unit: inf.id, to: t(2, 1) },
+    ]
+    const { state } = apply(s, order(ship, [[4, 2], [3, 2], [2, 2]], { a: "unload", drops: both }))
+    expect(findUnit(state, tank.id)).toMatchObject({ col: 1, row: 1 })
+    expect(findUnit(state, inf.id)).toMatchObject({ col: 2, row: 1 })
+    const same = [
+      { unit: tank.id, to: t(2, 1) },
+      { unit: inf.id, to: t(2, 1) },
+    ]
+    expect(validate(s, 0, order(ship, [[4, 2], [3, 2], [2, 2]], { a: "unload", drops: same }))).toMatch(/own tile/)
+  })
+
+  it("loses the cargo when the transport is destroyed", () => {
+    const s = createGame(testMap())
+    const flak = place(s, "FLK", 0, 3, 3)
+    const heli = place(s, "THL", 1, 4, 3, 10)
+    const cargo = carry(s, heli, "INF")
+    place(s, "INF", 1, 7, 6)
+    const { state, events } = apply(s, order(flak, [[3, 3]], { a: "attack", target: t(4, 3) }), [0, 0])
+    expect(events.filter((e) => e.e === "destroyed")).toEqual([
+      { e: "destroyed", unit: heli.id },
+      { e: "destroyed", unit: cargo.id, reason: "transport" },
+    ])
+    expect(findUnit(state, cargo.id)).toBeUndefined()
+    expect(unitCount(state, 1)).toBe(1)
+  })
+})
+
+describe("submarines", () => {
+  it("dives, burns 5 fuel a day submerged, and can then be hit only by Cruisers and Submarines", () => {
+    let s = createGame(testMap())
+    setTiles(s, "sea", [[3, 3], [4, 3], [5, 3], [6, 3], [7, 3]])
+    setTiles(s, "shoal", [[2, 3]])
+    const sub = place(s, "SUB", 0, 3, 3)
+    const tank0 = place(s, "LTK", 0, 1, 6)
+    expect(validate(s, 0, order(tank0, [[1, 6]], { a: "dive" }))).toMatch(/cannot dive/)
+    expect(validate(s, 0, order(sub, [[3, 3]], { a: "surface" }))).toMatch(/Already surfaced/)
+    const dived = apply(s, order(sub, [[3, 3]], { a: "dive" }))
+    expect(dived.events).toContainEqual({ e: "submerged", unit: sub.id, submerged: true })
+    s = endTurns(dived.state, 1).state
+
+    const battleship = place(s, "BSH", 1, 7, 3)
+    const view = () => findUnit(s, sub.id)!
+    expect(unitVisible(s, 1, view())).toBe(false)
+    const tank = place(s, "LTK", 1, 2, 3)
+    const cruiser = place(s, "CRU", 1, 4, 3)
+    expect(unitVisible(s, 1, view())).toBe(true)
+    expect(attackTargets(s, tank, tank, false)).not.toContain(view())
+    expect(attackTargets(s, battleship, battleship, false)).not.toContain(view())
+    expect(attackTargets(s, cruiser, cruiser, false)).toContain(view())
+
+    // Cruiser 90 against the submerged Sub, which fires back at 1 shown HP: floor(25 × 1 × 100 / 1000) = 2.
+    const { events } = apply(s, order(cruiser, [[4, 3]], { a: "attack", target: t(3, 3) }), [0, 0])
+    expect(events.filter((e) => e.e === "attacked").map((e) => e.e === "attacked" && e.damage)).toEqual([90, 2])
+
+    view().submerged = false
+    expect(attackTargets(s, tank, tank, false)).toContain(view())
+    expect(attackTargets(s, battleship, battleship, false)).toContain(view())
+    view().submerged = true
+    s = endTurns(s, 1).state
+    expect(findUnit(s, sub.id)!.fuel).toBe(55)
+  })
+})
+
+describe("full roster on Coral Strait", () => {
+  const map = coralStrait as MapFile
+
+  it("lets both seats build all 18 units", () => {
+    for (const seat of [0, 1]) {
+      const s = createGame(map, { startingFunds: 100000 })
+      s.activeSeat = seat
+      s.players[seat].funds = 100000
+      expect(Object.keys(rules.units)).toHaveLength(18)
+      for (const [id, type] of Object.entries(rules.units)) {
+        const at = s.properties.find((p) => p.owner === seat && p.type === type.builtAt)!
+        expect(validate(s, seat, { c: "build", at, type: id }), id).toBeNull()
+      }
+    }
+  })
+
+  it("has tiles where every attacker in the damage table can stand within range of each of its targets", () => {
+    const standable = (moveType: string) =>
+      map.tiles.flatMap((id, i) => (rules.terrain[id].moveCost[moveType as "air"] !== undefined ? [t(i % map.width, Math.floor(i / map.width))] : []))
+    const missing: string[] = []
+    for (const [attacker, row] of Object.entries(rules.damage)) {
+      const a = rules.units[attacker]
+      const from = standable(a.moveType)
+      for (const [defender, values] of Object.entries(row)) {
+        if (values[0] === null && values[1] === null) continue
+        const to = standable(rules.units[defender].moveType)
+        const [min, max] = a.range!
+        const ok = from.some((f) => to.some((d) => distance(f, d) >= min && distance(f, d) <= max))
+        if (!ok) missing.push(`${attacker}→${defender}`)
+      }
+    }
+    expect(missing).toEqual([])
   })
 })
