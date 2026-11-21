@@ -276,7 +276,7 @@ dd {
   margin-right: 8px;
 }
 
-/* Unit icons: icons.ts sets the size, the cell, and each seat's recoloured sheet. */
+/* Unit and building icons: icons.ts sets the size, the cell, and each colour's sheet. */
 .sprite {
   flex: none;
   display: inline-block;
@@ -291,6 +291,10 @@ dd {
   align-items: center;
   gap: 12px;
   margin-bottom: 8px;
+}
+
+.unit-card dl {
+  margin: 0;
 }
 
 .unit-name {

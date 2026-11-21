@@ -2,23 +2,22 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy", "pillow"]
 # ///
-"""Builds the icon sheets of the web client, src/assets/units.png and src/assets/actions.png, from
-the sprite sheets an image model generated, units-raw.png and actions-raw.png in this directory. The unit
-sheet comes from two of them: units-raw.png, then drones-raw.png with the drone units of
-docs/specs/06-drones-and-doctrines.md.
+"""Builds the icon sheets of the web client, src/assets/units.png, buildings.png, and actions.png, from
+the sprite sheets an image model generated: units-raw.png and so on in this directory. The unit sheet comes
+from two of them: units-raw.png, then drones-raw.png with the drone units of docs/specs/06-drones-and-doctrines.md.
 
 The generated sheets look like pixel art but are not: their "pixels" are several real pixels wide and
 slightly uneven. Each icon is cut out, scaled down to one real pixel per art pixel, snapped to a fixed
-palette, and placed in a CELL x CELL cell of a one-row sheet. In the unit sheet the three team tones
-are exact colours, which the client swaps for each seat's colour (src/icons.ts).
+palette, and placed in a CELL x CELL cell of a one-row sheet. In the unit and building sheets the three
+team tones are exact colours, which the client swaps for each seat's colour (src/icons.ts).
 
-Usage: uv run apps/web/art/build.py units|actions [preview.png]
+Usage: uv run apps/web/art/build.py units|buildings|actions [preview.png]
 
 The preview shows the built sheet at 4x on the panels' background. To replace a sheet, generate one
 with the same icons in the same order on a transparent background, save it over the raw file, and set
-NATIVE to its art pixel size: the commonest length of a run of one colour along a row. To add units,
-generate a sheet of them with units-raw.png as the style reference, and add it to SOURCES and its icons
-to ORDER.
+NATIVE to its art pixel size: about the commonest length of a run of one colour along a row. Try values
+near it and keep the one whose preview has the cleanest windows and outlines. To add units, generate a
+sheet of them with units-raw.png as the style reference, and add it to SOURCES and its icons to ORDER.
 """
 import sys
 from pathlib import Path
@@ -28,7 +27,7 @@ from PIL import Image
 
 HERE = Path(__file__).parent
 KIND = sys.argv[1] if len(sys.argv) > 1 else ""
-if KIND not in ("units", "actions"):
+if KIND not in ("units", "buildings", "actions"):
     sys.exit(__doc__)
 TEAM = [(240, 128, 120), (217, 83, 79), (150, 46, 44)]  # light, base, shade: swapped per seat
 if KIND == "units":
@@ -40,6 +39,21 @@ if KIND == "units":
     # The second sheet's art pixels are larger; this size also keeps its soldier and truck as big as the first sheet's.
     SOURCES = [("units-raw.png", NATIVE), ("drones-raw.png", 10.2)]
     PER_ROW = 6
+elif KIND == "buildings":
+    ORDER = ["hq", "city", "factory", "airport", "port"]
+    CELL = 40
+    NATIVE = 13.0
+    PER_ROW = 3
+else:
+    ORDER = ["move", "attack", "capture", "load", "unload", "join", "supply", "dive", "surface", "wait", "cancel", "back", "done", "build", "endTurn"]
+    CELL = 24
+    NATIVE = 10.0
+    PER_ROW = 5
+if KIND != "units":
+    SOURCES = [(f"{KIND}-raw.png", NATIVE)]
+if KIND == "actions":
+    PALETTE = [(26, 26, 26), (85, 85, 85), (200, 200, 200), (240, 240, 240), (224, 176, 32), (217, 83, 79), (76, 175, 80), (74, 127, 217)]
+else:
     PALETTE = TEAM + [
         (26, 26, 26),  # outline
         (85, 85, 85),
@@ -48,13 +62,6 @@ if KIND == "units":
         (245, 245, 245),
         (240, 196, 160),  # skin
     ]
-else:
-    ORDER = ["move", "attack", "capture", "load", "unload", "join", "supply", "dive", "surface", "wait", "cancel", "back", "done", "build", "endTurn"]
-    CELL = 24
-    NATIVE = 10.0
-    SOURCES = [("actions-raw.png", NATIVE)]
-    PER_ROW = 5
-    PALETTE = [(26, 26, 26), (85, 85, 85), (200, 200, 200), (240, 240, 240), (224, 176, 32), (217, 83, 79), (76, 175, 80), (74, 127, 217)]
 PAL = np.array(PALETTE, dtype=np.float64)
 
 
@@ -86,8 +93,8 @@ def boxes(a):
 
 
 def snap(rgb):
-    """Nearest palette colour; in the unit sheet the red tones are pulled apart from the greys by saturation."""
-    if KIND != "units":
+    """Nearest palette colour; where there are team tones, the reds are pulled apart from the greys by saturation."""
+    if KIND == "actions":
         return min(range(len(PALETTE)), key=lambda i: ((PAL[i] - rgb) ** 2).sum())
     r, g, b = rgb
     mx, mn = max(rgb), min(rgb)
@@ -132,7 +139,8 @@ sheet = Image.new("RGBA", (CELL * len(ORDER), CELL), (0, 0, 0, 0))
 for i, sprite in enumerate(sprites):
     print(ORDER[i], sprite.size)
     assert sprite.width <= CELL and sprite.height <= CELL, (ORDER[i], sprite.size)
-    # Units stand a little below the middle of their cell; action icons are centred.
+    # Units stand a little below the middle of their cell, so that on the map the top of a building shows
+    # behind them; buildings and action icons are centred.
     top = CELL - sprite.height - (CELL - sprite.height) // 4 if KIND == "units" else (CELL - sprite.height) // 2
     sheet.paste(sprite, (i * CELL + (CELL - sprite.width) // 2, top))
 sheet.save(HERE.parent / "src" / "assets" / f"{KIND}.png", optimize=True)

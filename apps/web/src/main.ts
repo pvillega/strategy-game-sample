@@ -54,11 +54,12 @@ import {
   vision,
   type GameState,
   type MapFile,
+  type Property,
   type PropertyType,
   type Reach,
   type Unit,
 } from "@game/engine"
-import { drawUnitIcon, loadIcons, orderIcon, unitIcon, type OrderIcon } from "./icons"
+import { buildingIcon, drawBuildingIcon, drawUnitIcon, loadIcons, orderIcon, unitIcon, type OrderIcon } from "./icons"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
 import triValley from "../../../maps/tri-valley.json"
@@ -285,45 +286,14 @@ function drawTerrain(t: Tile) {
     ctx.fillRect(x - SIZE * 0.8, y + 6, SIZE * 1.6, 3)
   }
   if (property) {
-    const color = property.owner === null ? "#ddd" : SEAT_COLORS[property.owner]
     if (property.owner !== null) {
       ctx.globalAlpha = 0.45
-      fillHex(t, color, 2)
-      ctx.globalAlpha = 1
+      fillHex(t, SEAT_COLORS[property.owner], 2)
     }
-    ctx.fillStyle = color
-    ctx.strokeStyle = "#222"
-    ctx.lineWidth = 1.5
-    ctx.beginPath()
-    if (property.type === "factory") {
-      ctx.rect(x - 10, y - 8, 20, 12)
-      ctx.rect(x + 4, y - 16, 4, 8)
-    } else if (property.type === "hq") {
-      ctx.rect(x - 7, y - 10, 14, 16)
-      ctx.rect(x - 1, y - 20, 2, 10)
-      ctx.rect(x + 1, y - 20, 8, 5)
-    } else if (property.type === "airport") {
-      ctx.rect(x - 11, y - 2, 22, 8)
-      ctx.rect(x - 3, y - 14, 6, 12)
-      ctx.moveTo(x - 9, y - 9)
-      ctx.lineTo(x + 9, y - 9)
-    } else if (property.type === "port") {
-      ctx.moveTo(x - 11, y - 2)
-      ctx.lineTo(x + 11, y - 2)
-      ctx.lineTo(x + 7, y + 6)
-      ctx.lineTo(x - 7, y + 6)
-      ctx.closePath()
-      ctx.rect(x - 2, y - 14, 4, 12)
-    } else {
-      ctx.moveTo(x - 8, y - 4)
-      ctx.lineTo(x, y - 12)
-      ctx.lineTo(x + 8, y - 4)
-      ctx.lineTo(x + 8, y + 5)
-      ctx.lineTo(x - 8, y + 5)
-      ctx.closePath()
-    }
-    ctx.fill()
-    ctx.stroke()
+    // Faded under a unit, so that the unit reads clearly; the tint still shows the owner.
+    ctx.globalAlpha = visibleUnitAt(t) ? 0.5 : 1
+    drawBuildingIcon(ctx, property.type, property.owner, x, y)
+    ctx.globalAlpha = 1
   }
   hexPath(t)
   ctx.strokeStyle = "rgb(0 0 0 / 25%)"
@@ -720,6 +690,9 @@ function unitCard(unit: Unit): string {
     </dl>`
 }
 
+/** A property's icon beside `body`, for the panels. */
+const propertyCard = (property: Property, body: string) => `<div class="unit-card">${buildingIcon(property.type, property.owner, 2)}${body}</div>`
+
 /** Why a unit the player clicked takes no orders now. */
 function noOrdersReason(unit: Unit): string {
   if (replay) return "A replay only shows. The tinted tiles show where it could move."
@@ -773,11 +746,14 @@ function renderOrders() {
       prompt = `Click a blue tile to drop the ${unitType(mode.cargo).name} there.`
       items = [goBack]
       break
-    case "build":
-      html = `<h2>${terrainAt(state, mode.at).name} (${mode.at.col},${mode.at.row})</h2>`
+    case "build": {
+      const property = propertyAt(state, mode.at)!
+      const name = `<div class="unit-name">${dot(state.activeSeat)}${terrainAt(state, mode.at).name}</div>`
+      html = propertyCard(property, `<div>${name}<div class="status">Tile (${mode.at.col},${mode.at.row})</div></div>`)
       prompt = `Pick a unit to build. You have ${money(state.players[state.activeSeat].funds!)}.`
       items = [...mode.items, cancel]
       break
+    }
   }
   if (online?.waiting) {
     prompt = "Sending the order…"
@@ -810,12 +786,13 @@ function renderInfo() {
   // An imported map in the editor may hold terrain ids the rules do not know.
   const terrain = terrainAt(state, tile) as ReturnType<typeof terrainAt> | undefined
   const property = propertyAt(state, tile)
-  let html = `<h2>${terrain?.name ?? state.tiles[key(tile)]} (${tile.col},${tile.row})</h2><dl><dt>Defense</dt><dd>${"★".repeat(terrain?.defense ?? 0) || "none"}</dd>`
+  let facts = `<dl><dt>Defense</dt><dd>${"★".repeat(terrain?.defense ?? 0) || "none"}</dd>`
   if (property) {
-    html += `<dt>Owner</dt><dd>${property.owner === null ? "Neutral" : dot(property.owner) + SEAT_NAMES[property.owner]}</dd>`
-    html += `<dt>Capture</dt><dd>${property.capture} / 20</dd>`
+    facts += `<dt>Owner</dt><dd>${property.owner === null ? "Neutral" : dot(property.owner) + SEAT_NAMES[property.owner]}</dd>`
+    facts += `<dt>Capture</dt><dd>${property.capture} / 20</dd>`
   }
-  html += "</dl>"
+  facts += "</dl>"
+  let html = `<h2>${terrain?.name ?? state.tiles[key(tile)]} (${tile.col},${tile.row})</h2>${property ? propertyCard(property, facts) : facts}`
   const unit = visibleUnitAt(tile)
   if (unit && unit.id !== selected?.id) html += unitCard(unit)
   info.innerHTML = html
