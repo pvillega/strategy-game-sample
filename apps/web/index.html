@@ -37,13 +37,13 @@
         <section id="replay" hidden>
           <h2>Replay</h2>
           <div id="replay-status"></div>
-          <div class="controls">
+          <div class="controls replay-controls">
             <button type="button" id="replay-first" class="secondary" title="Start of the match">⏮</button>
-            <button type="button" id="replay-prev-turn" class="secondary" title="Start of this turn, or the previous one">« Turn</button>
+            <button type="button" id="replay-prev-turn" class="secondary" title="Start of this turn, or the previous one" aria-label="Previous turn">«</button>
             <button type="button" id="replay-prev" class="secondary" title="Previous command">◀</button>
             <button type="button" id="replay-play">Play</button>
             <button type="button" id="replay-next" class="secondary" title="Next command">▶</button>
-            <button type="button" id="replay-next-turn" class="secondary" title="Next turn">Turn »</button>
+            <button type="button" id="replay-next-turn" class="secondary" title="Next turn" aria-label="Next turn">»</button>
             <button type="button" id="replay-last" class="secondary" title="End of the match">⏭</button>
           </div>
           <input type="range" id="replay-step" min="0" value="0" />

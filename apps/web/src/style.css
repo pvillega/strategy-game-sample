@@ -549,6 +549,20 @@ a {
   padding: 4px 10px;
 }
 
+/* Seven compact buttons share one line in the 300 px side column; they grow to fill it and wrap on very narrow screens. */
+.replay-controls {
+  gap: 4px;
+}
+
+.replay-controls button {
+  flex: 1 1 auto;
+  padding: 4px 6px;
+}
+
+#replay-play {
+  min-width: 56px;
+}
+
 #replay input[type="range"] {
   width: 100%;
 }

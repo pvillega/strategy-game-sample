@@ -597,7 +597,7 @@ function renderHeader() {
     presence.innerHTML = !online.socket
       ? `<span class="error">Reconnecting…</span>`
       : state.players
-          .map((_, i) => (i === online!.seat ? "" : `${dot(i)}${SEAT_NAMES[i]} ${online!.connected[i] ? "online" : "offline"}`))
+          .map((p, i) => (i === online!.seat ? "" : `${dot(i)}${SEAT_NAMES[i]} ${!p.alive ? "eliminated" : online!.connected[i] ? "online" : "offline"}`))
           .join(" ")
   }
   renderClock()
