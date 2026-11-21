@@ -1,0 +1,150 @@
+# 04 · Multiplayer architecture and hosting
+
+One server-authoritative room per match, running as a Cloudflare Durable Object on the Workers Free plan, with the browser client served as free static assets. The rules engine is a pure TypeScript package shared by client and server, so the same server logic can run as a single Node process on a small VPS if the free plan stops fitting.
+
+## Why the server must be authoritative
+
+Two rules cannot be trusted to a browser: the luck roll, and fog of war. A client that holds the full state can read hidden units, and a client that rolls its own dice can choose them. So the server holds the only full copy of the state, validates every order with the engine, rolls luck, and sends each player only what that player may see.
+
+## Components
+
+| Component | Runs in | Responsibility |
+| --- | --- | --- |
+| `packages/engine` | Browser and server | Pure functions over plain data: validate an order, apply it, list legal moves and targets, compute a player's view. No network, storage, clock, or random source; the caller passes luck rolls in. |
+| `packages/protocol` | Browser and server | TypeScript types for commands, events, and messages. |
+| `apps/web` | Browser | Canvas hex-map renderer, input, menus, lobby pages. Uses the engine for move ranges, target lists, and damage previews only. |
+| `apps/server` | Cloudflare Worker | HTTP routes to create a match and to open a WebSocket; forwards to the match's room. Serves the built web client as static assets. |
+| `MatchRoom` | Durable Object, one per match | Holds the match state, validates and applies commands, persists, broadcasts, runs the turn deadline. |
+| `apps/server-node` (later) | Node on a VPS | The same room logic behind a WebSocket server and a SQLite file. |
+
+**Decision:** TypeScript throughout, one repository with workspaces. The client is plain Canvas 2D with no game framework; a tile map with a few dozen sprites does not need one.
+
+## Identity and joining
+
+**Decision:** no accounts in v1. A match is joined by link.
+
+1. The host picks a map and settings and calls `POST /api/matches`.
+2. The server creates the room and returns the match ID and one secret seat token per seat.
+3. The host keeps seat 0's link and sends the others to friends: `/m/<matchId>#<seatToken>`. The token is in the URL fragment, so it is not sent in HTTP requests or written to request logs.
+4. The browser stores the token in `localStorage` and presents it when it connects. The room stores only a SHA-256 hash of each token.
+
+Anyone with a seat link controls that seat. There is no public match list in v1, which also means no global database.
+
+## Protocol
+
+JSON messages over one WebSocket per player per match.
+
+Client to server:
+
+```ts
+type ClientMessage =
+  | { t: "hello"; token: string; lastSeq: number }
+  | { t: "command"; id: number; command: Command }
+
+type Tile = { col: number; row: number } // hex tile, as defined in 02-game-rules.md
+
+type Command =
+  | { c: "order"; unit: UnitId; path: Tile[]; action: Action }
+  | { c: "build"; at: Tile; type: UnitTypeId }
+  | { c: "delete"; unit: UnitId }
+  | { c: "endTurn" }
+  | { c: "resign" }
+
+type Action =
+  | { a: "wait" } | { a: "capture" } | { a: "load" } | { a: "join" } | { a: "supply" } | { a: "dive" } | { a: "surface" }
+  | { a: "attack"; target: Tile }
+  | { a: "unload"; drops: { unit: UnitId; to: Tile }[] }
+```
+
+Server to client:
+
+```ts
+type ServerMessage =
+  | { t: "welcome"; seat: number; seq: number; view: PlayerView }
+  | { t: "events"; seq: number; events: GameEvent[] }
+  | { t: "rejected"; id: number; reason: string }
+  | { t: "presence"; connected: boolean[] }
+```
+
+- `seq` counts applied commands. A client that reconnects sends its `lastSeq`; the server replies with a fresh `welcome` containing the current view. Resending missed events is unnecessary because the view is complete.
+- `events` describes what the receiving player may see of a command's result: unit moved along these tiles, unit took this damage, property changed owner, turn passed. The room computes one filtered event list per seat.
+- A `PlayerView` is the state with hidden enemy units and hidden funds removed.
+- Chat, spectators, and draw offers are not in v1.
+
+## Live and by-turn matches
+
+Both match types run in the same room with the same protocol. They differ only in the turn deadline: 10 minutes by default for live, 24 hours for by turn.
+
+- A player may close the tab at any time in either type. The room keeps the state, and the seat link reopens the match.
+- `presence` tells each client who is connected, so a live match can show that the opponent has left.
+- The match page shows whose turn it is and the time left, and puts "Your turn" in the page title.
+- v1 does not notify a player who has the page closed. In a by-turn match they find out by opening the link. Push or email notification is listed under "Later" in `05-roadmap.md`.
+
+## Handling a command
+
+1. Reject it unless the socket's seat is the active seat and the match is running.
+2. `engine.validate(state, seat, command)`. On failure send `rejected`.
+3. Roll any luck values the command needs with the platform's cryptographic random source.
+4. `engine.apply(state, command, rolls)` returns the new state and the full event list.
+5. In one storage transaction, write the new state snapshot and append the command, its rolls, and `seq` to the log.
+6. For each connected seat, filter the events through that seat's vision and send them.
+7. On `endTurn`, set the room's alarm to the next deadline.
+
+The log of commands and rolls replays a match exactly, which gives replays and bug reproduction without extra work. When the alarm fires and the turn has not ended, the room applies `endTurn` itself and counts the miss.
+
+## Storage
+
+Each room keeps its data in its own SQLite database, which is the only Durable Object storage available on the Free plan.
+
+| Table | Contents |
+| --- | --- |
+| `match` | One row: map, settings, status, seat names and token hashes, deadline. |
+| `snapshot` | One row: current state as JSON, and `seq`. |
+| `log` | One row per applied command: `seq`, seat, command JSON, rolls, timestamp. |
+
+A 40×40 map with 200 units is tens of kilobytes of JSON, far under the 8 MB row limit.
+
+## Hosting on Cloudflare's free plan
+
+Figures are from Cloudflare's Workers and Durable Objects pricing and limits pages, fetched 2026-11-20.
+
+| Resource | Free allowance | What uses it |
+| --- | --- | --- |
+| Static asset requests | Free and unlimited | The web client |
+| Worker requests | 100,000 per day | Creating matches, opening sockets |
+| Durable Object requests | 100,000 per day; incoming WebSocket messages count 20 to 1 | Each command is 1/20 of a request |
+| Durable Object duration | 13,000 GB-seconds per day; not charged while a room is idle and able to hibernate | Time spent handling commands |
+| SQLite rows written | 100,000 per day | Each command |
+| SQLite rows read | 5 million per day | Loading the snapshot after hibernation |
+| SQLite storage | 5 GB per account, 1 GB per room | Snapshots and logs |
+
+When a daily allowance runs out, further operations of that kind fail until 00:00 UTC. They are not billed.
+
+**Rows written is the limit that binds.** A command writes 2 rows (snapshot and log), and ending a turn sets an alarm, which is 1 more. Assuming 25 commands per turn, a turn costs 51 writes, so the free plan covers about 1,960 turns per day across all matches (100,000 ÷ 51). The 25 is an assumption; measure it once the game is playable.
+
+The WebSocket Hibernation API is required, not optional: with it, a room with idle players connected is evicted from memory and accrues no duration; without it, an open socket bills duration for as long as it is connected. At 128 MB per room the daily duration allowance is about 28 hours of rooms being awake (13,000 ÷ 0.128 GB ÷ 3,600).
+
+If the game outgrows this, the Workers Paid plan has a minimum charge of $5 per month and raises every allowance above.
+
+## Fallback: one small VPS
+
+The room logic depends on three things: a socket per player, a transactional store, and a timer. On a VPS those are a Node WebSocket server, a SQLite file, and `setTimeout` reloaded from stored deadlines at startup. All matches live in one process; the static client is served by the same process or a web server in front of it, which also terminates TLS.
+
+A turn-based game with a few commands per minute per match fits the smallest VPS tier. I did not check current VPS prices in this research.
+
+To keep this cheap to add, `MatchRoom` talks to storage, sockets, and the alarm through three small interfaces from the first version, and contains no Cloudflare types itself.
+
+## Alternatives
+
+| Option | Why it lost |
+| --- | --- |
+| Peer-to-peer over WebRTC, no server | No authority for luck or fog, so either player can cheat. Both players must be online at once, which rules out play-by-turn over days. |
+| VPS first | Costs money from day one and needs TLS, deploys, and backups set up. Kept as the fallback. |
+| Build on Athena Crisis's open-source engine | Its engine is MIT, but its multiplayer server and art are not open, and its rules are its own rather than the ones specified here. |
+| Trust the client and store state in a hosted database | Same cheating problem as peer-to-peer. |
+
+## Risks
+
+- **CPU time per command on the Free plan.** Workers Free allows 10 ms of CPU per HTTP invocation. I did not find a statement of how that applies to a Durable Object handling a WebSocket message on the Free plan. Earliest signal: a prototype room that loads a 40×40 snapshot, validates a long path, and saves, measured in milestone 2. If it is too slow, shrink the snapshot encoding first, then consider the $5 plan.
+- **Write budget.** If real turns average far more than 25 commands, the daily turn capacity falls in proportion. Earliest signal: the command count logged per turn in the first playtests. Mitigation: write the snapshot only at end of turn and replay the log on wake.
+- **Link sharing is the only access control.** A leaked seat link gives away the seat. Acceptable among friends; accounts are the fix when strangers play.

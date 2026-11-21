@@ -1,0 +1,5 @@
+services:
+  web:
+    command: pnpm --filter @game/web exec vite --host 127.0.0.1 --port $PORT --strictPort
+    portal:
+      title: Strategy game (hot-seat)

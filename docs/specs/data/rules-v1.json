@@ -1,0 +1,1180 @@
+{
+  "version": 1,
+  "source": "Numbers from the AWBW wiki data modules (UnitStat, TileStat, UnitDmg), fetched 2026-11-20; names, classes and cargo rules are this project's.",
+  "units": {
+    "INF": {
+      "name": "Infantry",
+      "class": "foot",
+      "builtAt": "factory",
+      "cost": 1000,
+      "move": 3,
+      "moveType": "foot",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": null,
+      "fuel": 99,
+      "fuelPerDay": 0,
+      "canCapture": true
+    },
+    "BZK": {
+      "name": "Bazooka",
+      "class": "foot",
+      "builtAt": "factory",
+      "cost": 3000,
+      "move": 2,
+      "moveType": "boots",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 3,
+      "fuel": 70,
+      "fuelPerDay": 0,
+      "canCapture": true
+    },
+    "SCT": {
+      "name": "Scout",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 4000,
+      "move": 8,
+      "moveType": "tires",
+      "vision": 5,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": null,
+      "fuel": 80,
+      "fuelPerDay": 0
+    },
+    "SUP": {
+      "name": "Supply Truck",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 5000,
+      "move": 6,
+      "moveType": "treads",
+      "vision": 1,
+      "range": null,
+      "ammo": null,
+      "fuel": 60,
+      "fuelPerDay": 0,
+      "cargo": {
+        "capacity": 1,
+        "classes": [
+          "foot"
+        ]
+      }
+    },
+    "LTK": {
+      "name": "Light Tank",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 7000,
+      "move": 6,
+      "moveType": "treads",
+      "vision": 3,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 9,
+      "fuel": 70,
+      "fuelPerDay": 0
+    },
+    "HTK": {
+      "name": "Heavy Tank",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 16000,
+      "move": 5,
+      "moveType": "treads",
+      "vision": 1,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 8,
+      "fuel": 50,
+      "fuelPerDay": 0
+    },
+    "ART": {
+      "name": "Artillery",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 6000,
+      "move": 5,
+      "moveType": "treads",
+      "vision": 1,
+      "range": [
+        2,
+        3
+      ],
+      "ammo": 9,
+      "fuel": 50,
+      "fuelPerDay": 0
+    },
+    "RKT": {
+      "name": "Rocket Launcher",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 15000,
+      "move": 5,
+      "moveType": "tires",
+      "vision": 1,
+      "range": [
+        3,
+        5
+      ],
+      "ammo": 6,
+      "fuel": 50,
+      "fuelPerDay": 0
+    },
+    "FLK": {
+      "name": "Flak Tank",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 8000,
+      "move": 6,
+      "moveType": "treads",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 9,
+      "fuel": 60,
+      "fuelPerDay": 0
+    },
+    "SAM": {
+      "name": "SAM Launcher",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 12000,
+      "move": 4,
+      "moveType": "tires",
+      "vision": 5,
+      "range": [
+        3,
+        5
+      ],
+      "ammo": 6,
+      "fuel": 50,
+      "fuelPerDay": 0
+    },
+    "THL": {
+      "name": "Transport Heli",
+      "class": "heli",
+      "builtAt": "airport",
+      "cost": 5000,
+      "move": 6,
+      "moveType": "air",
+      "vision": 2,
+      "range": null,
+      "ammo": null,
+      "fuel": 99,
+      "fuelPerDay": 2,
+      "cargo": {
+        "capacity": 1,
+        "classes": [
+          "foot"
+        ]
+      }
+    },
+    "GUN": {
+      "name": "Gunship",
+      "class": "heli",
+      "builtAt": "airport",
+      "cost": 9000,
+      "move": 6,
+      "moveType": "air",
+      "vision": 3,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 6,
+      "fuel": 99,
+      "fuelPerDay": 2
+    },
+    "FTR": {
+      "name": "Fighter",
+      "class": "plane",
+      "builtAt": "airport",
+      "cost": 20000,
+      "move": 9,
+      "moveType": "air",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 9,
+      "fuel": 99,
+      "fuelPerDay": 5
+    },
+    "BMR": {
+      "name": "Bomber",
+      "class": "plane",
+      "builtAt": "airport",
+      "cost": 22000,
+      "move": 7,
+      "moveType": "air",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 9,
+      "fuel": 99,
+      "fuelPerDay": 5
+    },
+    "LSH": {
+      "name": "Landing Ship",
+      "class": "ship",
+      "builtAt": "port",
+      "cost": 12000,
+      "move": 6,
+      "moveType": "lander",
+      "vision": 1,
+      "range": null,
+      "ammo": null,
+      "fuel": 99,
+      "fuelPerDay": 1,
+      "cargo": {
+        "capacity": 2,
+        "classes": [
+          "foot",
+          "vehicle"
+        ]
+      }
+    },
+    "CRU": {
+      "name": "Cruiser",
+      "class": "ship",
+      "builtAt": "port",
+      "cost": 18000,
+      "move": 6,
+      "moveType": "sea",
+      "vision": 3,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 9,
+      "fuel": 99,
+      "fuelPerDay": 1,
+      "cargo": {
+        "capacity": 2,
+        "classes": [
+          "heli"
+        ]
+      }
+    },
+    "SUB": {
+      "name": "Submarine",
+      "class": "ship",
+      "builtAt": "port",
+      "cost": 20000,
+      "move": 5,
+      "moveType": "sea",
+      "vision": 5,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 6,
+      "fuel": 60,
+      "fuelPerDay": 1,
+      "fuelPerDayHidden": 5
+    },
+    "BSH": {
+      "name": "Battleship",
+      "class": "ship",
+      "builtAt": "port",
+      "cost": 28000,
+      "move": 5,
+      "moveType": "sea",
+      "vision": 2,
+      "range": [
+        2,
+        6
+      ],
+      "ammo": 9,
+      "fuel": 99,
+      "fuelPerDay": 1
+    }
+  },
+  "terrain": {
+    "plains": {
+      "name": "Plains",
+      "defense": 1,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 2,
+        "air": 1
+      }
+    },
+    "road": {
+      "name": "Road",
+      "defense": 0,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "air": 1
+      }
+    },
+    "woods": {
+      "name": "Woods",
+      "defense": 2,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 2,
+        "tires": 3,
+        "air": 1
+      }
+    },
+    "mountain": {
+      "name": "Mountain",
+      "defense": 4,
+      "moveCost": {
+        "foot": 2,
+        "boots": 1,
+        "air": 1
+      }
+    },
+    "river": {
+      "name": "River",
+      "defense": 0,
+      "moveCost": {
+        "foot": 2,
+        "boots": 1,
+        "air": 1
+      }
+    },
+    "shoal": {
+      "name": "Shoal",
+      "defense": 0,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "lander": 1,
+        "air": 1
+      }
+    },
+    "sea": {
+      "name": "Sea",
+      "defense": 0,
+      "moveCost": {
+        "sea": 1,
+        "lander": 1,
+        "air": 1
+      }
+    },
+    "reef": {
+      "name": "Reef",
+      "defense": 1,
+      "moveCost": {
+        "sea": 2,
+        "lander": 2,
+        "air": 1
+      }
+    },
+    "city": {
+      "name": "City",
+      "defense": 3,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "air": 1
+      }
+    },
+    "factory": {
+      "name": "Factory",
+      "defense": 3,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "air": 1
+      }
+    },
+    "airport": {
+      "name": "Airport",
+      "defense": 3,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "air": 1
+      }
+    },
+    "port": {
+      "name": "Port",
+      "defense": 3,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "sea": 1,
+        "lander": 1,
+        "air": 1
+      }
+    },
+    "hq": {
+      "name": "HQ",
+      "defense": 4,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "air": 1
+      }
+    },
+    "bridge": {
+      "name": "Bridge",
+      "defense": 0,
+      "moveCost": {
+        "foot": 1,
+        "boots": 1,
+        "treads": 1,
+        "tires": 1,
+        "air": 1
+      }
+    }
+  },
+  "damage": {
+    "INF": {
+      "INF": [
+        55,
+        null
+      ],
+      "BZK": [
+        45,
+        null
+      ],
+      "SCT": [
+        12,
+        null
+      ],
+      "SUP": [
+        12,
+        null
+      ],
+      "LTK": [
+        5,
+        null
+      ],
+      "HTK": [
+        1,
+        null
+      ],
+      "ART": [
+        15,
+        null
+      ],
+      "RKT": [
+        25,
+        null
+      ],
+      "FLK": [
+        5,
+        null
+      ],
+      "SAM": [
+        25,
+        null
+      ],
+      "THL": [
+        30,
+        null
+      ],
+      "GUN": [
+        7,
+        null
+      ]
+    },
+    "BZK": {
+      "INF": [
+        null,
+        65
+      ],
+      "BZK": [
+        null,
+        55
+      ],
+      "SCT": [
+        85,
+        18
+      ],
+      "SUP": [
+        75,
+        20
+      ],
+      "LTK": [
+        55,
+        6
+      ],
+      "HTK": [
+        15,
+        1
+      ],
+      "ART": [
+        70,
+        32
+      ],
+      "RKT": [
+        85,
+        35
+      ],
+      "FLK": [
+        65,
+        6
+      ],
+      "SAM": [
+        85,
+        35
+      ],
+      "THL": [
+        null,
+        35
+      ],
+      "GUN": [
+        null,
+        9
+      ]
+    },
+    "SCT": {
+      "INF": [
+        70,
+        null
+      ],
+      "BZK": [
+        65,
+        null
+      ],
+      "SCT": [
+        35,
+        null
+      ],
+      "SUP": [
+        45,
+        null
+      ],
+      "LTK": [
+        6,
+        null
+      ],
+      "HTK": [
+        1,
+        null
+      ],
+      "ART": [
+        45,
+        null
+      ],
+      "RKT": [
+        55,
+        null
+      ],
+      "FLK": [
+        4,
+        null
+      ],
+      "SAM": [
+        28,
+        null
+      ],
+      "THL": [
+        35,
+        null
+      ],
+      "GUN": [
+        10,
+        null
+      ]
+    },
+    "LTK": {
+      "INF": [
+        null,
+        75
+      ],
+      "BZK": [
+        null,
+        70
+      ],
+      "SCT": [
+        85,
+        40
+      ],
+      "SUP": [
+        75,
+        54
+      ],
+      "LTK": [
+        55,
+        6
+      ],
+      "HTK": [
+        15,
+        1
+      ],
+      "ART": [
+        70,
+        45
+      ],
+      "RKT": [
+        85,
+        55
+      ],
+      "FLK": [
+        65,
+        5
+      ],
+      "SAM": [
+        85,
+        30
+      ],
+      "THL": [
+        null,
+        40
+      ],
+      "GUN": [
+        null,
+        10
+      ],
+      "LSH": [
+        10,
+        null
+      ],
+      "CRU": [
+        5,
+        null
+      ],
+      "SUB": [
+        1,
+        null
+      ],
+      "BSH": [
+        1,
+        null
+      ]
+    },
+    "HTK": {
+      "INF": [
+        null,
+        105
+      ],
+      "BZK": [
+        null,
+        95
+      ],
+      "SCT": [
+        105,
+        45
+      ],
+      "SUP": [
+        105,
+        45
+      ],
+      "LTK": [
+        85,
+        8
+      ],
+      "HTK": [
+        55,
+        1
+      ],
+      "ART": [
+        105,
+        45
+      ],
+      "RKT": [
+        105,
+        45
+      ],
+      "FLK": [
+        105,
+        7
+      ],
+      "SAM": [
+        105,
+        35
+      ],
+      "THL": [
+        null,
+        45
+      ],
+      "GUN": [
+        null,
+        12
+      ],
+      "LSH": [
+        35,
+        null
+      ],
+      "CRU": [
+        45,
+        null
+      ],
+      "SUB": [
+        10,
+        null
+      ],
+      "BSH": [
+        10,
+        null
+      ]
+    },
+    "ART": {
+      "INF": [
+        90,
+        null
+      ],
+      "BZK": [
+        85,
+        null
+      ],
+      "SCT": [
+        80,
+        null
+      ],
+      "SUP": [
+        70,
+        null
+      ],
+      "LTK": [
+        70,
+        null
+      ],
+      "HTK": [
+        45,
+        null
+      ],
+      "ART": [
+        75,
+        null
+      ],
+      "RKT": [
+        80,
+        null
+      ],
+      "FLK": [
+        75,
+        null
+      ],
+      "SAM": [
+        80,
+        null
+      ],
+      "LSH": [
+        55,
+        null
+      ],
+      "CRU": [
+        65,
+        null
+      ],
+      "SUB": [
+        60,
+        null
+      ],
+      "BSH": [
+        40,
+        null
+      ]
+    },
+    "RKT": {
+      "INF": [
+        95,
+        null
+      ],
+      "BZK": [
+        90,
+        null
+      ],
+      "SCT": [
+        90,
+        null
+      ],
+      "SUP": [
+        80,
+        null
+      ],
+      "LTK": [
+        80,
+        null
+      ],
+      "HTK": [
+        55,
+        null
+      ],
+      "ART": [
+        80,
+        null
+      ],
+      "RKT": [
+        85,
+        null
+      ],
+      "FLK": [
+        85,
+        null
+      ],
+      "SAM": [
+        90,
+        null
+      ],
+      "LSH": [
+        60,
+        null
+      ],
+      "CRU": [
+        85,
+        null
+      ],
+      "SUB": [
+        85,
+        null
+      ],
+      "BSH": [
+        55,
+        null
+      ]
+    },
+    "FLK": {
+      "INF": [
+        105,
+        null
+      ],
+      "BZK": [
+        105,
+        null
+      ],
+      "SCT": [
+        60,
+        null
+      ],
+      "SUP": [
+        50,
+        null
+      ],
+      "LTK": [
+        25,
+        null
+      ],
+      "HTK": [
+        10,
+        null
+      ],
+      "ART": [
+        50,
+        null
+      ],
+      "RKT": [
+        55,
+        null
+      ],
+      "FLK": [
+        45,
+        null
+      ],
+      "SAM": [
+        55,
+        null
+      ],
+      "THL": [
+        120,
+        null
+      ],
+      "GUN": [
+        120,
+        null
+      ],
+      "FTR": [
+        65,
+        null
+      ],
+      "BMR": [
+        75,
+        null
+      ]
+    },
+    "SAM": {
+      "THL": [
+        120,
+        null
+      ],
+      "GUN": [
+        120,
+        null
+      ],
+      "FTR": [
+        100,
+        null
+      ],
+      "BMR": [
+        100,
+        null
+      ]
+    },
+    "GUN": {
+      "INF": [
+        null,
+        75
+      ],
+      "BZK": [
+        null,
+        75
+      ],
+      "SCT": [
+        55,
+        30
+      ],
+      "SUP": [
+        60,
+        20
+      ],
+      "LTK": [
+        55,
+        6
+      ],
+      "HTK": [
+        25,
+        1
+      ],
+      "ART": [
+        65,
+        25
+      ],
+      "RKT": [
+        65,
+        35
+      ],
+      "FLK": [
+        25,
+        6
+      ],
+      "SAM": [
+        65,
+        35
+      ],
+      "THL": [
+        null,
+        95
+      ],
+      "GUN": [
+        null,
+        65
+      ],
+      "LSH": [
+        25,
+        null
+      ],
+      "CRU": [
+        55,
+        null
+      ],
+      "SUB": [
+        25,
+        null
+      ],
+      "BSH": [
+        25,
+        null
+      ]
+    },
+    "FTR": {
+      "THL": [
+        100,
+        null
+      ],
+      "GUN": [
+        100,
+        null
+      ],
+      "FTR": [
+        55,
+        null
+      ],
+      "BMR": [
+        100,
+        null
+      ]
+    },
+    "BMR": {
+      "INF": [
+        110,
+        null
+      ],
+      "BZK": [
+        110,
+        null
+      ],
+      "SCT": [
+        105,
+        null
+      ],
+      "SUP": [
+        105,
+        null
+      ],
+      "LTK": [
+        105,
+        null
+      ],
+      "HTK": [
+        95,
+        null
+      ],
+      "ART": [
+        105,
+        null
+      ],
+      "RKT": [
+        105,
+        null
+      ],
+      "FLK": [
+        95,
+        null
+      ],
+      "SAM": [
+        105,
+        null
+      ],
+      "LSH": [
+        95,
+        null
+      ],
+      "CRU": [
+        85,
+        null
+      ],
+      "SUB": [
+        95,
+        null
+      ],
+      "BSH": [
+        75,
+        null
+      ]
+    },
+    "CRU": {
+      "THL": [
+        null,
+        115
+      ],
+      "GUN": [
+        null,
+        115
+      ],
+      "FTR": [
+        null,
+        55
+      ],
+      "BMR": [
+        null,
+        65
+      ],
+      "SUB": [
+        90,
+        null
+      ]
+    },
+    "SUB": {
+      "LSH": [
+        95,
+        null
+      ],
+      "CRU": [
+        25,
+        null
+      ],
+      "SUB": [
+        55,
+        null
+      ],
+      "BSH": [
+        55,
+        null
+      ]
+    },
+    "BSH": {
+      "INF": [
+        95,
+        null
+      ],
+      "BZK": [
+        90,
+        null
+      ],
+      "SCT": [
+        90,
+        null
+      ],
+      "SUP": [
+        80,
+        null
+      ],
+      "LTK": [
+        80,
+        null
+      ],
+      "HTK": [
+        55,
+        null
+      ],
+      "ART": [
+        80,
+        null
+      ],
+      "RKT": [
+        85,
+        null
+      ],
+      "FLK": [
+        85,
+        null
+      ],
+      "SAM": [
+        90,
+        null
+      ],
+      "LSH": [
+        95,
+        null
+      ],
+      "CRU": [
+        95,
+        null
+      ],
+      "SUB": [
+        95,
+        null
+      ],
+      "BSH": [
+        50,
+        null
+      ]
+    }
+  }
+}

@@ -1,0 +1,472 @@
+{
+  "version": 1,
+  "status": "draft",
+  "extends": "rules-v1.json",
+  "source": "This project's draft design. Stats are hand-set; damage values are derived from rules-v1.json as described in 06-drones-and-doctrines.md. Not playtested.",
+  "jamming": {
+    "attack": 50
+  },
+  "units": {
+    "RDR": {
+      "name": "Recon Drone",
+      "class": "drone",
+      "builtAt": "factory",
+      "cost": 3000,
+      "move": 7,
+      "moveType": "air",
+      "vision": 5,
+      "range": null,
+      "ammo": null,
+      "fuel": 30,
+      "fuelPerDay": 5
+    },
+    "BDR": {
+      "name": "Bomber Drone",
+      "class": "drone",
+      "builtAt": "factory",
+      "cost": 7000,
+      "move": 5,
+      "moveType": "air",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": 3,
+      "fuel": 30,
+      "fuelPerDay": 5,
+      "jammable": true
+    },
+    "DTM": {
+      "name": "Drone Team",
+      "class": "foot",
+      "builtAt": "factory",
+      "cost": 6000,
+      "move": 3,
+      "moveType": "foot",
+      "vision": 2,
+      "range": [
+        2,
+        4
+      ],
+      "ammo": 4,
+      "fuel": 99,
+      "fuelPerDay": 0,
+      "jammable": true
+    },
+    "NDR": {
+      "name": "Naval Drone",
+      "class": "ship",
+      "builtAt": "port",
+      "cost": 6000,
+      "move": 7,
+      "moveType": "sea",
+      "vision": 2,
+      "range": [
+        1,
+        1
+      ],
+      "ammo": null,
+      "fuel": 40,
+      "fuelPerDay": 1,
+      "jammable": true,
+      "oneWay": true,
+      "canAttackSubmerged": true
+    },
+    "JAM": {
+      "name": "Jammer",
+      "class": "vehicle",
+      "builtAt": "factory",
+      "cost": 6000,
+      "move": 5,
+      "moveType": "tires",
+      "vision": 2,
+      "range": null,
+      "ammo": null,
+      "fuel": 50,
+      "fuelPerDay": 0,
+      "jamRadius": 2
+    }
+  },
+  "damage": {
+    "INF": {
+      "RDR": [
+        30,
+        null
+      ],
+      "BDR": [
+        30,
+        null
+      ],
+      "DTM": [
+        55,
+        null
+      ],
+      "JAM": [
+        25,
+        null
+      ]
+    },
+    "BZK": {
+      "RDR": [
+        null,
+        35
+      ],
+      "BDR": [
+        null,
+        35
+      ],
+      "DTM": [
+        null,
+        65
+      ],
+      "JAM": [
+        85,
+        35
+      ]
+    },
+    "SCT": {
+      "RDR": [
+        35,
+        null
+      ],
+      "BDR": [
+        35,
+        null
+      ],
+      "DTM": [
+        70,
+        null
+      ],
+      "JAM": [
+        28,
+        null
+      ]
+    },
+    "LTK": {
+      "RDR": [
+        null,
+        40
+      ],
+      "BDR": [
+        null,
+        40
+      ],
+      "DTM": [
+        null,
+        75
+      ],
+      "NDR": [
+        10,
+        null
+      ],
+      "JAM": [
+        85,
+        30
+      ]
+    },
+    "HTK": {
+      "RDR": [
+        null,
+        45
+      ],
+      "BDR": [
+        null,
+        45
+      ],
+      "DTM": [
+        null,
+        105
+      ],
+      "NDR": [
+        35,
+        null
+      ],
+      "JAM": [
+        105,
+        35
+      ]
+    },
+    "ART": {
+      "DTM": [
+        90,
+        null
+      ],
+      "NDR": [
+        55,
+        null
+      ],
+      "JAM": [
+        80,
+        null
+      ]
+    },
+    "RKT": {
+      "DTM": [
+        95,
+        null
+      ],
+      "NDR": [
+        60,
+        null
+      ],
+      "JAM": [
+        90,
+        null
+      ]
+    },
+    "FLK": {
+      "RDR": [
+        120,
+        null
+      ],
+      "BDR": [
+        120,
+        null
+      ],
+      "DTM": [
+        105,
+        null
+      ],
+      "JAM": [
+        55,
+        null
+      ]
+    },
+    "GUN": {
+      "RDR": [
+        null,
+        95
+      ],
+      "BDR": [
+        null,
+        95
+      ],
+      "DTM": [
+        null,
+        75
+      ],
+      "NDR": [
+        25,
+        null
+      ],
+      "JAM": [
+        65,
+        35
+      ]
+    },
+    "BMR": {
+      "DTM": [
+        110,
+        null
+      ],
+      "NDR": [
+        95,
+        null
+      ],
+      "JAM": [
+        105,
+        null
+      ]
+    },
+    "CRU": {
+      "RDR": [
+        null,
+        115
+      ],
+      "BDR": [
+        null,
+        115
+      ],
+      "NDR": [
+        25,
+        null
+      ]
+    },
+    "SUB": {
+      "NDR": [
+        95,
+        null
+      ]
+    },
+    "BSH": {
+      "DTM": [
+        95,
+        null
+      ],
+      "NDR": [
+        95,
+        null
+      ],
+      "JAM": [
+        90,
+        null
+      ]
+    },
+    "BDR": {
+      "INF": [
+        60,
+        null
+      ],
+      "BZK": [
+        60,
+        null
+      ],
+      "SCT": [
+        45,
+        null
+      ],
+      "SUP": [
+        50,
+        null
+      ],
+      "LTK": [
+        45,
+        null
+      ],
+      "HTK": [
+        20,
+        null
+      ],
+      "ART": [
+        50,
+        null
+      ],
+      "RKT": [
+        50,
+        null
+      ],
+      "FLK": [
+        20,
+        null
+      ],
+      "SAM": [
+        50,
+        null
+      ],
+      "DTM": [
+        60,
+        null
+      ],
+      "JAM": [
+        50,
+        null
+      ]
+    },
+    "DTM": {
+      "INF": [
+        70,
+        null
+      ],
+      "BZK": [
+        70,
+        null
+      ],
+      "SCT": [
+        65,
+        null
+      ],
+      "SUP": [
+        55,
+        null
+      ],
+      "LTK": [
+        55,
+        null
+      ],
+      "HTK": [
+        35,
+        null
+      ],
+      "ART": [
+        60,
+        null
+      ],
+      "RKT": [
+        65,
+        null
+      ],
+      "FLK": [
+        60,
+        null
+      ],
+      "SAM": [
+        65,
+        null
+      ],
+      "DTM": [
+        70,
+        null
+      ],
+      "JAM": [
+        65,
+        null
+      ]
+    },
+    "NDR": {
+      "LSH": [
+        125,
+        null
+      ],
+      "CRU": [
+        35,
+        null
+      ],
+      "SUB": [
+        70,
+        null
+      ],
+      "BSH": [
+        70,
+        null
+      ]
+    }
+  },
+  "doctrines": {
+    "conventional": {
+      "name": "Conventional",
+      "units": [
+        "INF",
+        "BZK",
+        "SCT",
+        "SUP",
+        "LTK",
+        "HTK",
+        "ART",
+        "RKT",
+        "FLK",
+        "SAM",
+        "THL",
+        "GUN",
+        "FTR",
+        "BMR",
+        "LSH",
+        "CRU",
+        "SUB",
+        "BSH",
+        "RDR",
+        "JAM"
+      ]
+    },
+    "drone": {
+      "name": "Drone",
+      "units": [
+        "INF",
+        "BZK",
+        "SCT",
+        "SUP",
+        "LTK",
+        "ART",
+        "FLK",
+        "SAM",
+        "THL",
+        "LSH",
+        "RDR",
+        "BDR",
+        "DTM",
+        "NDR",
+        "JAM"
+      ]
+    }
+  }
+}

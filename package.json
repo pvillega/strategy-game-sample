@@ -1,0 +1,16 @@
+{
+  "name": "strategy-game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @game/web dev",
+    "build": "pnpm --filter @game/web build",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/protocol && tsc -p packages/engine && tsc -p apps/web"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^4.0.0"
+  }
+}

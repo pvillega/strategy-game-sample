@@ -1,0 +1,164 @@
+{
+  "name": "Twin Rivers",
+  "width": 18,
+  "height": 14,
+  "seats": 2,
+  "tiles": [
+    "mountain", "woods", "plains", "city", "road", "plains", "plains", "plains", "woods", "plains", "plains", "mountain", "mountain", "plains", "plains", "shoal", "sea", "sea",
+    "woods", "plains", "factory", "plains", "road", "plains", "plains", "city", "plains", "plains", "plains", "woods", "mountain", "plains", "plains", "plains", "shoal", "sea",
+    "plains", "plains", "hq", "road", "plains", "factory", "plains", "plains", "plains", "woods", "plains", "plains", "plains", "plains", "city", "plains", "plains", "shoal",
+    "plains", "city", "plains", "road", "plains", "plains", "plains", "plains", "road", "road", "plains", "plains", "plains", "woods", "plains", "plains", "plains", "plains",
+    "plains", "plains", "plains", "road", "plains", "woods", "plains", "road", "plains", "plains", "road", "plains", "plains", "plains", "plains", "city", "plains", "plains",
+    "plains", "woods", "plains", "road", "plains", "city", "plains", "plains", "plains", "woods", "plains", "city", "plains", "plains", "woods", "plains", "plains", "mountain",
+    "river", "river", "river", "bridge", "river", "river", "river", "river", "river", "plains", "city", "plains", "woods", "plains", "mountain", "plains", "plains", "plains",
+    "plains", "plains", "plains", "mountain", "plains", "woods", "plains", "city", "plains", "river", "river", "river", "river", "river", "bridge", "river", "river", "river",
+    "mountain", "plains", "plains", "woods", "plains", "plains", "city", "plains", "woods", "plains", "plains", "plains", "city", "plains", "road", "plains", "woods", "plains",
+    "plains", "plains", "city", "plains", "plains", "plains", "plains", "road", "plains", "plains", "road", "plains", "woods", "plains", "road", "plains", "plains", "plains",
+    "plains", "plains", "plains", "plains", "woods", "plains", "plains", "plains", "road", "road", "plains", "plains", "plains", "plains", "road", "plains", "city", "plains",
+    "shoal", "plains", "plains", "city", "plains", "plains", "plains", "plains", "woods", "plains", "plains", "plains", "factory", "plains", "road", "hq", "plains", "plains",
+    "sea", "shoal", "plains", "plains", "plains", "mountain", "woods", "plains", "plains", "plains", "city", "plains", "plains", "road", "plains", "factory", "plains", "woods",
+    "sea", "sea", "shoal", "plains", "plains", "mountain", "mountain", "plains", "plains", "woods", "plains", "plains", "plains", "road", "city", "plains", "woods", "mountain"
+  ],
+  "properties": [
+    {
+      "col": 3,
+      "row": 0,
+      "type": "city",
+      "owner": 0
+    },
+    {
+      "col": 2,
+      "row": 1,
+      "type": "factory",
+      "owner": 0
+    },
+    {
+      "col": 7,
+      "row": 1,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 2,
+      "row": 2,
+      "type": "hq",
+      "owner": 0
+    },
+    {
+      "col": 5,
+      "row": 2,
+      "type": "factory",
+      "owner": 0
+    },
+    {
+      "col": 14,
+      "row": 2,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 1,
+      "row": 3,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 4,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 5,
+      "row": 5,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 11,
+      "row": 5,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 10,
+      "row": 6,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 7,
+      "row": 7,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 6,
+      "row": 8,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 12,
+      "row": 8,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 2,
+      "row": 9,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 16,
+      "row": 10,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 3,
+      "row": 11,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 12,
+      "row": 11,
+      "type": "factory",
+      "owner": 1
+    },
+    {
+      "col": 15,
+      "row": 11,
+      "type": "hq",
+      "owner": 1
+    },
+    {
+      "col": 10,
+      "row": 12,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 12,
+      "type": "factory",
+      "owner": 1
+    },
+    {
+      "col": 14,
+      "row": 13,
+      "type": "city",
+      "owner": 1
+    }
+  ],
+  "units": [
+    {
+      "col": 14,
+      "row": 11,
+      "type": "INF",
+      "owner": 1
+    }
+  ]
+}

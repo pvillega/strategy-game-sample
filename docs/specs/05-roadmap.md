@@ -1,0 +1,73 @@
+# 05 · Roadmap
+
+Six milestones, each ending in something playable. The order puts a complete land-only game in the browser first, then puts it online, then widens the rules.
+
+## Milestone 1: engine and land game, hot-seat
+
+Two players on one browser take turns on one built-in map.
+
+- [x] Repository with `packages/engine`, `packages/protocol`, `apps/web`
+- [x] Engine loads `docs/specs/data/rules-v1.json` and a map file, and validates the map
+- [x] Hex grid module: neighbours, distance, and pointer-to-tile picking for the row-shifted layout
+- [x] Turn structure: income, repair, ready, end turn
+- [x] Land units only: INF, BZK, SCT, LTK, HTK, ART, RKT, FLK
+- [x] Move with path costs, Wait, Attack with counterattack, Capture, Join, Build at Factories
+- [x] HQ capture and rout end the match
+- [x] Canvas map with placeholder sprites, move range and target highlights, damage preview, unit and terrain info panel
+
+Done means: the six worked examples in `03-data-tables.md` and the three distance examples in `02-game-rules.md` pass as engine tests, and a full match can be played to an HQ capture in one browser tab.
+
+## Milestone 2: online matches
+
+- [ ] `apps/server` Worker and `MatchRoom` Durable Object with SQLite storage and hibernating WebSockets
+- [ ] Create match, seat links, connect, reconnect
+- [ ] Commands validated and applied on the server; clients render from events
+- [ ] Server-rolled luck recorded in the log
+- [ ] Turn deadline by alarm, auto end turn, forfeit after two misses
+- [ ] Live and by-turn match types, whose-turn and time-left display, "Your turn" in the page title
+- [ ] Deployed to Cloudflare on the Free plan
+
+Done means: two people on different networks finish a match, including one of them closing the tab and coming back the next day. CPU time per command and commands per turn are measured and written into `04-multiplayer-architecture.md`.
+
+## Milestone 3: full roster and logistics
+
+- [ ] Fuel and ammo, daily fuel upkeep, crashes at zero fuel
+- [ ] Supply Truck, resupply on properties
+- [ ] Transports: load, unload, cargo lost with the transport
+- [ ] Air units and Airports; sea units, Ports, Shoals, Reefs; Submarine dive and surface
+- [ ] SAM Launcher, Gunship, Fighter, Bomber, Cruiser, Battleship, Landing Ship, Transport Heli
+- [ ] Review move, range, and vision numbers against playtests on the hex grid, and update `data/rules-v1.json`
+
+Done means: all 18 units are buildable and every row of the damage table is reachable in play.
+
+## Milestone 4: fog of war
+
+- [ ] Vision in the engine, including Woods, Reefs, Mountains
+- [ ] Per-seat views and per-seat event filtering in the room
+- [ ] Ambush on hidden units
+- [ ] Hidden funds and counts
+
+Done means: a test client that logs every message it receives never sees an enemy unit outside its vision across a recorded match.
+
+## Milestone 5: drones and doctrines
+
+Specified in `06-drones-and-doctrines.md`. It comes after fog of war because the Recon Drone and Jammer matter mostly under fog.
+
+- [ ] Engine merges `data/drones-v1-draft.json` over the base rules
+- [ ] Recon Drone, Bomber Drone, Drone Team, Naval Drone, Jammer
+- [ ] One-way attack, jamming, drone-class servicing, and the rule that drones may not end on another player's property
+- [ ] Unit set setting, a doctrine per seat chosen by the host at match creation, build menu limited by doctrine
+- [ ] Playtest mirror matches, then Conventional against Drone, and record the tuning in the data file
+
+Done means: the worked examples in `06-drones-and-doctrines.md` pass as engine tests, and two people have finished a Conventional-against-Drone match on a fog map.
+
+## Milestone 6: maps and more players
+
+- [ ] Map editor in the browser with validation and export
+- [ ] Three- and four-player maps and elimination rules
+- [ ] A starter set of balanced maps with first-turn-advantage counters
+- [ ] Replay viewer from the command log
+
+## Later, unordered
+
+Commanders with passive bonuses and powers, weather, teams, an AI opponent, accounts with a public lobby and rankings, turn notifications by push or email, original art and sound, a square-tile drawing style like Game Boy Wars.

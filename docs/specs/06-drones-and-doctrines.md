@@ -1,0 +1,204 @@
+# 06 · Drones and doctrines (draft)
+
+Drones fit this game with five new units, three new rules, and an optional Drone doctrine that gives up heavy armour, strike aircraft, and warships to get them. Decided: it is built as milestone 5, after fog of war, behind a match setting that is off by default. Every number on this page is an unplaytested draft.
+
+`data/drones-v1-draft.json` holds this page's data. The engine merges it over `data/rules-v1.json`, which stays unchanged.
+
+## Evaluation
+
+Reasons to add it:
+
+- **It gives the game its own identity.** The base game is Advance Wars rules on a hex grid. No Wars game has this part.
+- **It gives fog of war more to do.** Cheap aerial scouting, indirect fire that depends on it, and a unit whose job is to deny both.
+- **The rules already price expendable units.** Each property builds one unit per turn, so a one-way drone costs a build turn as well as funds.
+
+What it costs:
+
+- Five units, three rules, and one match setting. The message protocol does not change.
+- 75 new damage values, none of them played.
+- One asymmetric matchup to balance, on a hex grid whose own balance is still untested.
+
+So the base game ships first, drones come in milestone 5, and mirror matches (both players on the same doctrine) are played before mixed ones.
+
+## What the war shows, and what the game takes from it
+
+Sources: the English Wikipedia articles "Drone warfare", "Aerial warfare in the Russo-Ukrainian war", "Fiber optic drone", "MAGURA V5", and "Sea Baby", fetched 2026-11-20. Many figures in them are claims by the governments involved. I used them to choose mechanics, not numbers.
+
+| What the sources describe | What the game does with it |
+| --- | --- |
+| The main roles of drones are reconnaissance and artillery spotting. | Recon Drone: a cheap flying unit with long vision and no weapon. Under fog, indirect units can fire at what it sees. |
+| First-person-view (FPV) attack drones are one-way, cost a few hundred dollars, and are flown by small teams from 5 to 20 km away. | Drone Team: a foot unit that fires at range 2–4. Each shot spends one drone from its ammo. |
+| Heavy multirotor "bomber" drones carry 15–30 kg for 15–30 km and come back. | Bomber Drone: a reusable flying unit with little fuel and three bombs. |
+| Explosive unmanned boats, with a stated range of up to 800 km and warheads up to 850 kg, have repeatedly hit the Black Sea Fleet. | Naval Drone: a cheap ship that is destroyed when it attacks. |
+| Electronic warfare is everywhere on the front; one cited report says 90% of one side's FPV drones were crashing to jamming in late 2023. | Jammer: enemy drone attacks on targets near it deal half damage. |
+| A one-way attack drone of about $20,000 is shot down with a missile of about $430,000. Soldiers shoot small drones down with machine guns, rifles, and shotguns. | SAM Launchers and Fighters cannot target drones. Machine guns and the Flak Tank can. |
+| Fibre-optic drones cannot be jammed but trail a cable of limited length. | Left out of the first set. A natural second unit: a Drone Team with shorter range that ignores Jammers. |
+| Interceptor drones, long-range strikes on refineries and airbases, ground robots, and partial AI autonomy. | Left out. The game has no infrastructure to strike, and each of the others is a further unit or rule. |
+
+One point shapes the faction design: both armies use drones at scale. Ukraine formed a dedicated drone branch in 2024 and Russia in 2025, and Wikipedia quotes a December 2025 Atlantic Council article saying the drone war was turning in Russia's favour. "A conventional army against a drone army" is a game simplification, not a description of either side.
+
+## New units
+
+| ID | Unit | Class | Built at | Cost | Move | Move type | Vision | Range | Ammo | Fuel | Fuel/day | Special |
+| --- | --- | --- | --- | ---: | ---: | --- | ---: | --- | --- | ---: | ---: | --- |
+| RDR | Recon Drone | drone | Factory | 3000 | 7 | air | 5 | – | – | 30 | 5 | – |
+| BDR | Bomber Drone | drone | Factory | 7000 | 5 | air | 2 | 1 | 3 | 30 | 5 | Jammable |
+| DTM | Drone Team | foot | Factory | 6000 | 3 | foot | 2 | 2–4 | 4 | 99 | 0 | Jammable; cannot capture |
+| NDR | Naval Drone | ship | Port | 6000 | 7 | sea | 2 | 1 | itself | 40 | 1 | One-way; jammable; can attack a submerged Submarine |
+| JAM | Jammer | vehicle | Factory | 6000 | 5 | tires | 2 | – | – | 50 | 0 | Jams enemy drone attacks within 2 hexes |
+
+- **Recon Drone.** Compare the Scout: 4,000, vision 5, wheeled, armed. The Recon Drone is cheaper and flies over anything, but is unarmed and falls out of the sky after a few turns without resupply.
+- **Bomber Drone.** A cheaper, weaker Gunship that needs no Airport. It hits foot units and vehicles only.
+- **Drone Team.** An indirect unit like Artillery (6,000, range 2–3): it attacks only if it has not moved, and is never counterattacked. It walks, so it can stand on Mountains and ride in a Supply Truck or Transport Heli. It has four shots before it needs resupply, and it dies like Infantry. Range 2–4 covers 54 hex tiles against Artillery's 30.
+- **Naval Drone.** A cheap answer to big ships: 70 base damage to a Battleship that costs 28,000. It is weak against Cruisers and is the Drone doctrine's only way to hit a submerged Submarine.
+- **Jammer.** An unarmed truck. Its radius of 2 covers 19 tiles including its own.
+
+## New rules
+
+### Drone class
+
+Recon Drone and Bomber Drone have the class `drone`.
+
+- They are built at Factories, and are repaired and resupplied on an owned HQ, City, or Factory. A Supply Truck resupplies them like any adjacent unit.
+- They move as air units, get no terrain defense stars, and are never hidden by Woods or Reefs.
+- They burn fuel every day and are destroyed at 0, as other air units are.
+- **A drone-class unit may not end its move on a property owned by another player.** Without this, a 3,000-fund drone parked on a Factory would stop it building.
+- No transport carries them.
+
+### One-way attack
+
+When a Naval Drone attacks, damage is worked out as for any attack, using its shown HP. The Naval Drone is then removed. There is no counterattack. Its owner is not routed if other units remain.
+
+### Jamming
+
+- A Jammer jams every tile within 2 hexes of itself.
+- When a jammable unit (Drone Team, Bomber Drone, Naval Drone) attacks, and the target stands on a tile jammed by a Jammer belonging to the target's owner, the formula's `attack` term is 50 instead of 100.
+- Several Jammers do not stack. A Jammer does not affect its own side's drones.
+- Under fog, a Jammer the attacker cannot see still jams. The attacker's damage preview shows the unjammed value, so a low result tells them a Jammer is near.
+
+### Changes to base rules
+
+- **Terrain stars.** `02-game-rules.md` gives no stars to Helis and Planes. Read that as any unit with the `air` move type.
+- **Capture.** Only units with `canCapture` capture. The Drone Team is a foot unit without it.
+- **Submerged Submarines** can be attacked by Cruisers, Submarines, and Naval Drones. Without this, the Drone doctrine has no unit that can touch one.
+
+## Doctrines
+
+The match setting **Unit set** has two values.
+
+- **Classic** (default): every player builds the 18 base units. Nothing on this page applies.
+- **Doctrines:** the host gives each seat a doctrine when creating the match, and everyone can see it. A doctrine is a list of the units that seat may build. Colour stays cosmetic and separate.
+
+| ID | Unit | Conventional | Drone |
+| --- | --- | :---: | :---: |
+| INF | Infantry | ✓ | ✓ |
+| BZK | Bazooka | ✓ | ✓ |
+| SCT | Scout | ✓ | ✓ |
+| SUP | Supply Truck | ✓ | ✓ |
+| LTK | Light Tank | ✓ | ✓ |
+| HTK | Heavy Tank | ✓ | – |
+| ART | Artillery | ✓ | ✓ |
+| RKT | Rocket Launcher | ✓ | – |
+| FLK | Flak Tank | ✓ | ✓ |
+| SAM | SAM Launcher | ✓ | ✓ |
+| THL | Transport Heli | ✓ | ✓ |
+| GUN | Gunship | ✓ | – |
+| FTR | Fighter | ✓ | – |
+| BMR | Bomber | ✓ | – |
+| LSH | Landing Ship | ✓ | ✓ |
+| CRU | Cruiser | ✓ | – |
+| SUB | Submarine | ✓ | – |
+| BSH | Battleship | ✓ | – |
+| RDR | Recon Drone | ✓ | ✓ |
+| BDR | Bomber Drone | – | ✓ |
+| DTM | Drone Team | – | ✓ |
+| NDR | Naval Drone | – | ✓ |
+| JAM | Jammer | ✓ | ✓ |
+| | **Buildable units** | **20** | **15** |
+
+The Conventional doctrine is the base game plus the two units any modern army has. The Drone doctrine has no Heavy Tank, Rocket Launcher, Gunship, Fighter, Bomber, Cruiser, Submarine, or Battleship. It needs an Airport only for the Transport Heli and a Port only for Landing Ships and Naval Drones.
+
+A doctrine limits building only. Pre-deployed units on a map are usable whatever the doctrine.
+
+### Where each doctrine is weakest
+
+For each enemy unit, this is the highest base damage any unit of the attacking doctrine has against it. The four lowest are shown for each direction.
+
+| Doctrine attacking | Enemy unit | Best base damage | Dealt by |
+| --- | --- | ---: | --- |
+| Drone | Heavy Tank | 45 | Artillery |
+| Drone | Cruiser | 65 | Artillery |
+| Drone | Light Tank | 70 | Artillery |
+| Drone | Submarine | 70 | Naval Drone |
+| Conventional | Landing Ship | 95 | Submarine |
+| Conventional | Naval Drone | 95 | Submarine |
+| Conventional | Scout | 105 | Heavy Tank |
+| Conventional | Supply Truck | 105 | Heavy Tank |
+
+As drafted, the Drone doctrine's answers are weaker across the board: its best hit on a Heavy Tank is 45, while the Conventional doctrine has a unit that does 95 or more to everything the Drone doctrine fields. The Drone doctrine has to win on price, on information under fog, and on forcing the opponent to buy Flak Tanks and Jammers. Whether that is enough is the first thing to playtest.
+
+## Damage
+
+No value below was chosen freehand. Each is derived from a base unit, so the table can be regenerated when the base numbers change.
+
+- **Taking damage.** Recon Drone and Bomber Drone take what a Transport Heli takes, except that SAM Launchers and Fighters cannot target them. A Drone Team takes what Infantry takes. A Jammer takes what a SAM Launcher takes. A Naval Drone takes what the source game's small transport boat (the Black Boat, not in our roster) takes, from the AWBW wiki `Module:UnitDmg/data`.
+- **Dealing damage.** A Drone Team deals 80% of Artillery's value, a Bomber Drone 80% of the Gunship's better weapon, both against foot units and vehicles only. A Naval Drone deals 130% of the Submarine's value against ships. Results are rounded to the nearest 5.
+- No drone unit can attack a Recon Drone, Bomber Drone, or Naval Drone.
+
+### Dealt by the new units
+
+| Attacker ↓ / Defender → | INF | BZK | SCT | SUP | LTK | HTK | ART | RKT | FLK | SAM | LSH | CRU | SUB | BSH | DTM | JAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DTM | 70 | 70 | 65 | 55 | 55 | 35 | 60 | 65 | 60 | 65 | – | – | – | – | 70 | 65 |
+| BDR | 60 | 60 | 45 | 50 | 45 | 20 | 50 | 50 | 20 | 50 | – | – | – | – | 60 | 50 |
+| NDR | – | – | – | – | – | – | – | – | – | – | 125 | 35 | 70 | 70 | – | – |
+
+### Taken by the new units
+
+`P/S` cells follow `03-data-tables.md`: primary/secondary weapon.
+
+| Attacker ↓ / Defender → | RDR | BDR | DTM | NDR | JAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| INF | 30 | 30 | 55 | – | 25 |
+| BZK | –/35 | –/35 | –/65 | – | 85/35 |
+| SCT | 35 | 35 | 70 | – | 28 |
+| LTK | –/40 | –/40 | –/75 | 10 | 85/30 |
+| HTK | –/45 | –/45 | –/105 | 35 | 105/35 |
+| ART | – | – | 90 | 55 | 80 |
+| RKT | – | – | 95 | 60 | 90 |
+| FLK | 120 | 120 | 105 | – | 55 |
+| GUN | –/95 | –/95 | –/75 | 25 | 65/35 |
+| BMR | – | – | 110 | 95 | 105 |
+| CRU | –/115 | –/115 | – | 25 | – |
+| SUB | – | – | – | 95 | – |
+| BSH | – | – | 95 | 95 | 90 |
+| BDR | – | – | 60 | – | 50 |
+| DTM | – | – | 70 | – | 65 |
+
+### Worked examples
+
+Computed with the formula in `02-game-rules.md`. With `defense` at 100 it is `(base × attack + luck × 100) × attackerShownHP × (100 − stars × defenderShownHP) // 100000`.
+
+| Attacker (100 HP) | Defender (100 HP) | Defender terrain | Base | Attack | Damage at luck 0 | Damage at luck 9 | Note |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| Drone Team | Light Tank | Plains | 55 | 100 | 49 | 57 | Not jammed |
+| Drone Team | Light Tank | Plains | 55 | 50 | 24 | 32 | Target within 2 hexes of its owner's Jammer |
+| Bomber Drone | Infantry | City | 60 | 100 | 42 | 48 | Not jammed |
+| Naval Drone | Battleship | Sea | 70 | 100 | 70 | 79 | The Naval Drone is destroyed |
+| Flak Tank | Bomber Drone | Woods | 120 | 100 | 120 | 129 | Air unit, so Woods gives no stars |
+
+## Alternatives
+
+| Option | Why it lost |
+| --- | --- |
+| FPV drones as units on the map | A swarm of cheap flying units blocks tiles and needs fuel tracked every turn, for something that is used once. Treating the drones as a team's ammunition matches how they are used. Decided: ammunition. |
+| Factions named after real countries | You chose a generic theme. Both real armies field drones, so "the drone country" would be wrong. The war is ongoing: Nintendo delayed *Advance Wars 1+2: Re-Boot Camp* in 2022 because of it. Doctrines keep the gameplay you asked for without the label. Decided: doctrines. |
+| Drones for everyone, no doctrines | Simpler to balance, and the fallback if the asymmetric matchup cannot be made fair: give both sides all 23 units. It loses the "fewer conventional options, more drones" army. |
+| A third doctrine or more drone types now | Each addition multiplies the matchups to test. Fibre-optic teams and interceptor drones are the first candidates once these five work. |
+
+## Risks
+
+- **The Drone doctrine is probably too weak as drafted.** See the table above. Earliest signal: the first Conventional-against-Drone playtests. First levers: Drone Team damage and ammo, Bomber Drone cost.
+- **Cheap flying units as blockers.** A unit cannot enter a tile holding an enemy unit, so 3,000-fund Recon Drones can plug gaps that Infantry cannot reach. The property rule stops the worst case. Earliest signal: players lining up Recon Drones in playtests. Fix: let units pass through enemy drone-class units.
+- **Jamming may be too strong or invisible.** Half damage in 19 tiles for 6,000 funds, and the attacker may not know why. Earliest signal: players never attacking near a Jammer. Levers: radius 1, or 75 instead of 50.
+- **The subject is a current war.** Names here are generic on purpose. Keep real equipment names and insignia out of the art as well.
