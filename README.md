@@ -13,7 +13,7 @@ pnpm maps --write   # regenerate maps/tri-valley.json and maps/four-corners.json
 
 - `packages/engine`: the rules as pure functions over plain data. It loads `docs/specs/data/rules-v1.json`; luck rolls are passed in.
 - `packages/protocol`: command and event types shared by the engine and clients.
-- `apps/web`: the Canvas client. At `/` it plays hot-seat and has a form to create an online match; at `/m/<matchId>#<seatToken>` it plays one seat of an online match. With `pnpm dev` the Vite server proxies `/api` to a running `wrangler dev`. Its pixel-art unit, building, and order icons are built from generated sprite sheets by `uv run apps/web/art/build.py units` (or `buildings` or `actions`).
+- `apps/web`: the Canvas client. At `/` it plays hot-seat and has a form to create an online match; at `/m/<matchId>#<seatToken>` it plays one seat of an online match. With `pnpm dev` the Vite server proxies `/api` to a running `wrangler dev`. Its pixel-art unit, building, terrain, and order sprites are built from generated sprite sheets by `uv run apps/web/art/build.py units` (or `buildings`, `terrain`, or `actions`); the ground under them is computed in `src/terrain.ts`.
 - `apps/server`: the Worker and the `MatchRoom` Durable Object (SQLite storage, hibernating WebSockets, turn deadline by alarm). The room logic in `src/room.ts` has no Cloudflare types.
 
 Deployed at https://strategy-game.aracon.workers.dev. To redeploy: `pnpm --filter @game/server exec wrangler login` (or set `CLOUDFLARE_API_TOKEN`), then `pnpm --filter @game/server run deploy`.

@@ -60,6 +60,7 @@ import {
   type Unit,
 } from "@game/engine"
 import { buildingIcon, drawBuildingIcon, drawUnitIcon, loadIcons, orderIcon, unitIcon, type OrderIcon } from "./icons"
+import { drawFeature, drawGround, loadTerrain, swatch } from "./terrain"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
 import triValley from "../../../maps/tri-valley.json"
@@ -73,18 +74,6 @@ let hotMaps = MAPS
 
 const SEAT_NAMES = ["Red", "Blue", "Green", "Yellow"]
 const SEAT_COLORS = ["#d9534f", "#4a7fd9", "#4caf50", "#e0b020"]
-const TERRAIN_COLORS: Record<string, string> = {
-  plains: "#8fbf5a",
-  road: "#cbbd8f",
-  woods: "#4f8a42",
-  mountain: "#9a8a72",
-  river: "#4a90c8",
-  bridge: "#cbbd8f",
-  shoal: "#e3d28f",
-  sea: "#2f6aa8",
-  reef: "#3d7f9e",
-}
-const PROPERTY_GREY = "#b9b4a6"
 
 type Mode =
   | { k: "idle" }
@@ -258,47 +247,19 @@ function fillHex(t: Tile, color: string, inset = 0) {
   ctx.fill()
 }
 
-function triangle(x: number, y: number, w: number, h: number, color: string) {
-  ctx.beginPath()
-  ctx.moveTo(x, y - h / 2)
-  ctx.lineTo(x + w / 2, y + h / 2)
-  ctx.lineTo(x - w / 2, y + h / 2)
-  ctx.closePath()
-  ctx.fillStyle = color
-  ctx.fill()
-}
-
-function drawTerrain(t: Tile) {
-  const id = state.tiles[key(t)]
-  const property = propertyAt(state, t)
-  fillHex(t, TERRAIN_COLORS[id] ?? PROPERTY_GREY)
+/** What stands on a tile's ground: its building, on a hex tinted with the owner's colour, or the trees, peaks, or rocks of its terrain. */
+function drawOnTile(t: Tile) {
   const { x, y } = centre(t)
-  if (id === "woods") {
-    triangle(x - 8, y + 2, 11, 14, "#2f5f2a")
-    triangle(x + 7, y - 1, 11, 14, "#2f5f2a")
-    triangle(x, y - 7, 10, 12, "#2f5f2a")
-  } else if (id === "mountain") {
-    triangle(x, y, 30, 24, "#6f604c")
-    triangle(x, y - 7, 10, 9, "#eee")
-  } else if (id === "bridge") {
-    ctx.fillStyle = "#7a6a50"
-    ctx.fillRect(x - SIZE * 0.8, y - 9, SIZE * 1.6, 3)
-    ctx.fillRect(x - SIZE * 0.8, y + 6, SIZE * 1.6, 3)
+  const property = propertyAt(state, t)
+  if (property && property.owner !== null) {
+    ctx.globalAlpha = 0.45
+    fillHex(t, SEAT_COLORS[property.owner], 2)
   }
-  if (property) {
-    if (property.owner !== null) {
-      ctx.globalAlpha = 0.45
-      fillHex(t, SEAT_COLORS[property.owner], 2)
-    }
-    // Faded under a unit, so that the unit reads clearly; the tint still shows the owner.
-    ctx.globalAlpha = visibleUnitAt(t) ? 0.5 : 1
-    drawBuildingIcon(ctx, property.type, property.owner, x, y)
-    ctx.globalAlpha = 1
-  }
-  hexPath(t)
-  ctx.strokeStyle = "rgb(0 0 0 / 25%)"
-  ctx.lineWidth = 1
-  ctx.stroke()
+  // Faded under a unit, so that the unit reads clearly; the ground and the tint still show the terrain and the owner.
+  ctx.globalAlpha = visibleUnitAt(t) ? 0.5 : 1
+  if (property) drawBuildingIcon(ctx, property.type, property.owner, x, y)
+  else drawFeature(ctx, state.tiles[key(t)], t, x, y)
+  ctx.globalAlpha = 1
 }
 
 /** Draws a unit with its cell centred on (x, y). Odd seats face left unless told otherwise, so two armies face each other. */
@@ -363,7 +324,8 @@ function draw() {
   if (playback) advancePlayback(now)
   sizeCanvas()
   ctx.clearRect(0, 0, mapWidth, mapHeight)
-  for (const t of allTiles()) drawTerrain(t)
+  drawGround(ctx, state, { size: SIZE, x0: X0, y0: Y0, width: mapWidth, height: mapHeight })
+  for (const t of allTiles()) drawOnTile(t)
   const seat = viewer()
   if (state.settings.fog && seat !== null) {
     // Fogged tiles: outside the viewer's vision, or Woods and Reef none of its units is next to.
@@ -1899,7 +1861,7 @@ function startEditor() {
   for (const id of Object.keys(rules.terrain)) {
     const button = document.createElement("button")
     button.type = "button"
-    button.innerHTML = `<span class="swatch" style="background:${TERRAIN_COLORS[id] ?? PROPERTY_GREY}"></span>${rules.terrain[id].name}`
+    button.innerHTML = `<span class="swatch" style="background:${swatch(id)}"></span>${rules.terrain[id].name}`
     button.classList.toggle("on", id === edTerrain)
     button.addEventListener("click", () => {
       edTerrain = id
@@ -1964,6 +1926,7 @@ function startEditor() {
   edLoad()
 }
 void loadIcons(SEAT_COLORS).then(render)
+void loadTerrain().then(render)
 
 const matchPath = location.pathname.match(/^\/m\/([0-9a-f]{64})\/?$/)
 const replayPath = location.pathname.match(/^\/r\/([0-9a-f]{64})\/?$/)

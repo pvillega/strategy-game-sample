@@ -45,7 +45,7 @@ function parseHex(color: string): Rgb {
   return [n >> 16, (n >> 8) & 255, n & 255]
 }
 
-async function loadPixels(url: string): Promise<ImageData> {
+export async function loadPixels(url: string): Promise<ImageData> {
   const image = new Image()
   image.src = url
   await image.decode()
@@ -76,7 +76,7 @@ function darken(sheet: ImageData): ImageData {
 }
 
 /** A canvas holding `pixels`, each enlarged to `zoom` x `zoom` hard-edged pixels. */
-function toCanvas(pixels: ImageData, zoom = 1): HTMLCanvasElement {
+export function toCanvas(pixels: ImageData, zoom = 1): HTMLCanvasElement {
   const small = document.createElement("canvas")
   small.width = pixels.width
   small.height = pixels.height

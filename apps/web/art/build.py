@@ -2,7 +2,7 @@
 # requires-python = ">=3.10"
 # dependencies = ["numpy", "pillow"]
 # ///
-"""Builds the icon sheets of the web client, src/assets/units.png, buildings.png, and actions.png, from
+"""Builds the icon sheets of the web client, src/assets/units.png, buildings.png, terrain.png, and actions.png, from
 the sprite sheets an image model generated: units-raw.png and so on in this directory. The unit sheet comes
 from two of them: units-raw.png, then drones-raw.png with the drone units of docs/specs/06-drones-and-doctrines.md.
 
@@ -11,9 +11,9 @@ slightly uneven. Each icon is cut out, scaled down to one real pixel per art pix
 palette, and placed in a CELL x CELL cell of a one-row sheet. In the unit and building sheets the three
 team tones are exact colours, which the client swaps for each seat's colour (src/icons.ts).
 
-Usage: uv run apps/web/art/build.py units|buildings|actions [preview.png]
+Usage: uv run apps/web/art/build.py units|buildings|terrain|actions [preview.png]
 
-The preview shows the built sheet at 4x on the panels' background. To replace a sheet, generate one
+The preview shows the built sheet at 4x on the panels' background, or on grass for the terrain. To replace a sheet, generate one
 with the same icons in the same order on a transparent background, save it over the raw file, and set
 NATIVE to its art pixel size: about the commonest length of a run of one colour along a row. Try values
 near it and keep the one whose preview has the cleanest windows and outlines. To add units, generate a
@@ -27,7 +27,7 @@ from PIL import Image
 
 HERE = Path(__file__).parent
 KIND = sys.argv[1] if len(sys.argv) > 1 else ""
-if KIND not in ("units", "buildings", "actions"):
+if KIND not in ("units", "buildings", "terrain", "actions"):
     sys.exit(__doc__)
 TEAM = [(240, 128, 120), (217, 83, 79), (150, 46, 44)]  # light, base, shade: swapped per seat
 if KIND == "units":
@@ -44,6 +44,12 @@ elif KIND == "buildings":
     CELL = 40
     NATIVE = 13.0
     PER_ROW = 3
+elif KIND == "terrain":
+    # What stands on Woods, Mountain, and Reef tiles, two variants each. src/terrain.ts draws the ground itself.
+    ORDER = ["woods-a", "woods-b", "mountain-a", "mountain-b", "reef-a", "reef-b"]
+    CELL = 24
+    NATIVE = 17.8
+    PER_ROW = 3
 else:
     ORDER = ["move", "attack", "capture", "load", "unload", "join", "supply", "dive", "surface", "wait", "cancel", "back", "done", "build", "endTurn"]
     CELL = 24
@@ -53,6 +59,21 @@ if KIND != "units":
     SOURCES = [(f"{KIND}-raw.png", NATIVE)]
 if KIND == "actions":
     PALETTE = [(26, 26, 26), (85, 85, 85), (200, 200, 200), (240, 240, 240), (224, 176, 32), (217, 83, 79), (76, 175, 80), (74, 127, 217)]
+elif KIND == "terrain":
+    PALETTE = [
+        (28, 58, 26),  # leaves: outline, dark, mid, light
+        (47, 95, 42),
+        (63, 122, 53),
+        (95, 160, 74),
+        (107, 74, 47),  # trunk
+        (69, 58, 44),  # rock: outline, shade, mid, light
+        (111, 96, 76),
+        (138, 122, 98),
+        (176, 160, 128),
+        (240, 240, 240),  # snow
+        (232, 244, 248),  # foam
+        (143, 196, 224),  # splash
+    ]
 else:
     PALETTE = TEAM + [
         (26, 26, 26),  # outline
@@ -94,7 +115,7 @@ def boxes(a):
 
 def snap(rgb):
     """Nearest palette colour; where there are team tones, the reds are pulled apart from the greys by saturation."""
-    if KIND == "actions":
+    if KIND in ("actions", "terrain"):
         return min(range(len(PALETTE)), key=lambda i: ((PAL[i] - rgb) ** 2).sum())
     r, g, b = rgb
     mx, mn = max(rgb), min(rgb)
@@ -147,7 +168,8 @@ sheet.save(HERE.parent / "src" / "assets" / f"{KIND}.png", optimize=True)
 if len(sys.argv) > 2:
     # The sheet in rows at 4x on the panel's background colour, for looking at.
     rows = -(-len(ORDER) // PER_ROW)
-    big = Image.new("RGBA", (PER_ROW * CELL * 4, rows * CELL * 4), (18, 21, 24, 255))
+    background = (143, 191, 90, 255) if KIND == "terrain" else (18, 21, 24, 255)
+    big = Image.new("RGBA", (PER_ROW * CELL * 4, rows * CELL * 4), background)
     for i in range(len(ORDER)):
         cell = sheet.crop((i * CELL, 0, (i + 1) * CELL, CELL)).resize((CELL * 4, CELL * 4), Image.NEAREST)
         big.alpha_composite(cell, ((i % PER_ROW) * CELL * 4, (i // PER_ROW) * CELL * 4))
