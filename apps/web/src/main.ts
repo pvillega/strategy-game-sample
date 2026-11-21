@@ -58,6 +58,7 @@ import {
   type Reach,
   type Unit,
 } from "@game/engine"
+import { drawUnitIcon, loadIcons } from "./icons"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
 import triValley from "../../../maps/tri-valley.json"
@@ -307,15 +308,6 @@ function drawTerrain(t: Tile) {
     }
     ctx.fill()
     ctx.stroke()
-    if (property.capture < 20) {
-      ctx.font = "bold 11px system-ui"
-      ctx.textAlign = "center"
-      ctx.fillStyle = "#fff"
-      ctx.strokeStyle = "#000"
-      ctx.lineWidth = 3
-      ctx.strokeText(String(property.capture), x, y + SIZE * 0.75)
-      ctx.fillText(String(property.capture), x, y + SIZE * 0.75)
-    }
   }
   hexPath(t)
   ctx.strokeStyle = "rgb(0 0 0 / 25%)"
@@ -323,64 +315,46 @@ function drawTerrain(t: Tile) {
   ctx.stroke()
 }
 
-function drawUnit(unit: Unit, at: Tile) {
-  const { x, y } = centre(at)
-  const r = SIZE * 0.58
-  ctx.beginPath()
-  ctx.arc(x, y, r, 0, Math.PI * 2)
-  ctx.globalAlpha = unit.submerged ? 0.55 : 1
-  ctx.fillStyle = SEAT_COLORS[unit.owner]
-  ctx.fill()
-  ctx.globalAlpha = 1
-  ctx.lineWidth = 2
-  ctx.strokeStyle = "#111"
-  ctx.setLineDash(unit.submerged ? [4, 3] : [])
-  ctx.stroke()
-  ctx.setLineDash([])
-  // A dark outline keeps the label readable on any seat colour and on fogged tiles, where a flying
-  // unit over Woods or Reef can be seen while its tile stays dark.
-  ctx.font = `bold ${unit.type.length > 2 ? 10 : 11}px system-ui`
+/** Draws a unit with its cell centred on (x, y). Odd seats face left, so two armies face each other. */
+function drawUnit(unit: Unit, x: number, y: number) {
+  ctx.save()
+  if (unit.submerged) ctx.globalAlpha *= 0.55
+  drawUnitIcon(ctx, unit.type, unit.owner, x, y, { faceLeft: unit.owner % 2 === 1, done: !unit.ready && unit.owner === state.activeSeat })
+  ctx.restore()
+  ctx.font = "bold 11px system-ui"
   ctx.textAlign = "center"
   ctx.textBaseline = "middle"
-  ctx.lineJoin = "round"
-  ctx.lineWidth = 3
-  ctx.strokeStyle = "rgb(0 0 0 / 70%)"
-  ctx.strokeText(unit.type, x, y)
-  ctx.fillStyle = "#fff"
-  ctx.fillText(unit.type, x, y)
-  ctx.font = "bold 11px system-ui"
-  if (!unit.ready && unit.owner === state.activeSeat) {
-    ctx.beginPath()
-    ctx.arc(x, y, r, 0, Math.PI * 2)
-    ctx.fillStyle = "rgb(0 0 0 / 45%)"
-    ctx.fill()
+  const badge = (text: string, left: number, top: number, background: string, color: string) => {
+    ctx.fillStyle = background
+    ctx.fillRect(left, top, 13, 13)
+    ctx.fillStyle = color
+    ctx.fillText(text, left + 6.5, top + 7)
   }
+  // Bottom-right: HP when damaged. Top-left: cargo count on transports. Bottom-left: low fuel (F) or ammo (A), as in the source games.
   const hp = shownHp(unit.hp)
-  if (hp < 10) {
-    ctx.fillStyle = "#111"
-    ctx.fillRect(x + r - 8, y + r - 10, 13, 13)
-    ctx.fillStyle = "#fff"
-    ctx.fillText(String(hp), x + r - 1.5, y + r - 3)
-  }
-  // Top-left badge: cargo count on transports. Top-right: low fuel (F) or ammo (A), as in the source games,
-  // clear of the label. Bottom-right: shown HP.
+  if (hp < 10) badge(String(hp), x + 8, y + 7, "#111", "#fff")
   const cargo = cargoOf(unit).length
-  if (cargo > 0) {
-    ctx.fillStyle = "#f0e6c0"
-    ctx.fillRect(x - r - 5, y - r - 3, 13, 13)
-    ctx.fillStyle = "#111"
-    ctx.fillText(String(cargo), x - r + 1.5, y - r + 4)
-  }
+  if (cargo > 0) badge(String(cargo), x - 21, y - 20, "#f0e6c0", "#111")
   const type = unitType(unit)
   const lowFuel = unit.fuel <= Math.max(type.fuel / 5, type.fuelPerDay * 2)
   const lowAmmo = unit.ammo !== null && type.ammo !== null && unit.ammo <= Math.floor(type.ammo / 3)
-  if (lowFuel || lowAmmo) {
-    ctx.fillStyle = "#e0b020"
-    ctx.fillRect(x + r - 8, y - r - 3, 13, 13)
-    ctx.fillStyle = "#111"
-    ctx.fillText(lowFuel ? "F" : "A", x + r - 1.5, y - r + 4)
-  }
+  if (lowFuel || lowAmmo) badge(lowFuel ? "F" : "A", x - 21, y + 7, "#e0b020", "#111")
   ctx.textBaseline = "alphabetic"
+}
+
+/** The capture points left on properties being captured, at the top right of their tile, clear of the capturing unit. */
+function drawCaptures() {
+  ctx.font = "bold 12px system-ui"
+  ctx.textAlign = "center"
+  ctx.strokeStyle = "#000"
+  ctx.lineWidth = 3
+  ctx.fillStyle = "#fff"
+  for (const property of state.properties) {
+    if (property.capture === 20) continue
+    const { x, y } = centre(property)
+    ctx.strokeText(String(property.capture), x + 13, y - 11)
+    ctx.fillText(String(property.capture), x + 13, y - 11)
+  }
 }
 
 function drawPath(path: Tile[]) {
@@ -435,14 +409,23 @@ function draw() {
   for (const unit of state.units) {
     if (moving && unit.id === moving.unit.id) continue
     if (!sees(unit)) continue
-    drawUnit(unit, unit)
+    const { x, y } = centre(unit)
+    drawUnit(unit, x, y)
   }
-  if (moving) drawUnit(moving.unit, moving.path[moving.path.length - 1])
+  if (moving) {
+    // The unit stands at the end of its planned move.
+    const { x, y } = centre(moving.path[moving.path.length - 1])
+    drawUnit(moving.unit, x, y)
+  }
   if (mode.k === "drop") {
     ctx.globalAlpha = 0.6
-    for (const d of mode.drops) drawUnit(findUnit(state, d.unit)!, d.to)
+    for (const d of mode.drops) {
+      const { x, y } = centre(d.to)
+      drawUnit(findUnit(state, d.unit)!, x, y)
+    }
     ctx.globalAlpha = 1
   }
+  drawCaptures()
 
   if (hover) {
     hexPath(hover, 1)
@@ -1664,6 +1647,7 @@ function startEditor() {
   ed = savedMap() ?? blankMap(20, 16, 2)
   edLoad()
 }
+void loadIcons(SEAT_COLORS).then(render)
 
 const matchPath = location.pathname.match(/^\/m\/([0-9a-f]{64})\/?$/)
 const replayPath = location.pathname.match(/^\/r\/([0-9a-f]{64})\/?$/)
