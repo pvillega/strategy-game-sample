@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: workspace dependencies (including the workerd binary that wrangler and the
+# server tests run on) and the Python environment of the sprite build script. Idempotent and fast when
+# a snapshot already has node_modules and the uv cache.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() {
+  local name=$1 start=$SECONDS
+  shift
+  echo "==> $name"
+  "$@"
+  echo "<== $name ($((SECONDS - start))s)"
+}
+
+command -v node >/dev/null || { echo "node is missing from the orb image" >&2; exit 1; }
+command -v pnpm >/dev/null || corepack enable pnpm
+echo "node $(node -v), pnpm $(pnpm -v)"
+
+step "pnpm install" pnpm install --frozen-lockfile --config.confirmModulesPurge=false
+
+if command -v uv >/dev/null; then
+  step "uv sync (apps/web/art/build.py)" uv sync --quiet --script apps/web/art/build.py
+fi
