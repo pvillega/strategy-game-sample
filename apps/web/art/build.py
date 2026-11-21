@@ -37,7 +37,7 @@ if KIND == "units":
     CELL = 40
     NATIVE = 5.9  # source pixels per art pixel
     # The second sheet's art pixels are larger; this size also keeps its soldier and truck as big as the first sheet's.
-    SOURCES = [("units-raw.png", NATIVE), ("drones-raw.png", 10.2)]
+    SOURCES = [("units-raw.png", NATIVE), ("drones-raw.png", 9.8)]
     PER_ROW = 6
 elif KIND == "buildings":
     ORDER = ["hq", "city", "factory", "airport", "port"]
