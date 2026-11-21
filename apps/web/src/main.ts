@@ -3,12 +3,21 @@
 //   and rolls luck.
 // - Online (milestone 2), at `/m/<matchId>#<seatToken>`: commands go to the server's MatchRoom, which
 //   validates them, rolls luck, and sends back events and the new view; this file renders from those.
+// - Replay (milestone 6), at `/r/<matchId>` or from the game-over screen: steps through a finished
+//   match's command log with the engine, as everyone or as one seat saw it.
+// - Map editor (milestone 6), at `/editor`: paints a map, validates it with the engine, and exports it
+//   in the format of the files in maps/.
 // In both, the engine owns every rule; here it only lists move ranges, targets, and damage previews.
 // `state` is always what the viewing seat may see: the server's view online, and in hot-seat the
 // engine's view of the full game for the active seat. Under fog, hot-seat hides the map between turns.
-import type { Action, ClientMessage, Command, CreateMatchResponse, GameEvent, MatchInfo, ServerMessage, Tile } from "@game/protocol"
+import type { Action, ClientMessage, Command, CreateMatchResponse, GameEvent, LogEntry, MatchInfo, ReplayResponse, ServerMessage, Tile } from "@game/protocol"
 import {
+  CAPTURE_POINTS,
+  DEFAULT_SETTINGS,
+  ENABLED_UNITS,
+  MAX_HP,
   MAX_UNIT_ID,
+  PROPERTY_TYPES,
   apply,
   attackTargets,
   buildableUnits,
@@ -19,11 +28,13 @@ import {
   distance,
   eventsFor,
   findUnit,
+  formatMap,
   inBounds,
   jammed,
   neighbours,
   idRollsNeeded,
   luckRollsNeeded,
+  mapStats,
   pathTo,
   pixelToTile,
   playerView,
@@ -39,16 +50,24 @@ import {
   unitType,
   unitVisible,
   validate,
+  validateMap,
   vision,
   type GameState,
   type MapFile,
+  type PropertyType,
   type Reach,
   type Unit,
 } from "@game/engine"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
+import triValley from "../../../maps/tri-valley.json"
+import fourCorners from "../../../maps/four-corners.json"
 
-const MAPS = [coralStrait, twinRivers] as MapFile[]
+const MAPS = [coralStrait, twinRivers, triValley, fourCorners] as MapFile[]
+/** Where the map editor keeps the map being edited; hot-seat offers it when it is valid. */
+const EDITOR_KEY = "editor:map"
+/** The maps the hot-seat page offers: the built-in ones, then the editor's map when it is valid. */
+let hotMaps = MAPS
 
 const SEAT_NAMES = ["Red", "Blue", "Green", "Yellow"]
 const SEAT_COLORS = ["#d9534f", "#4a7fd9", "#4caf50", "#e0b020"]
@@ -81,6 +100,9 @@ type Drop = { unit: number; to: Tile }
 /** Hot-seat only: the whole game, which `state` shows through the active seat's eyes. */
 let full: GameState = createGame(MAPS[0])
 let state: GameState = full
+/** Hot-seat: the match as created and every command applied since, with its rolls, for the replay. */
+let hotStart: GameState = full
+let hotLog: LogEntry[] = []
 /** Hot-seat under fog: each seat's own log lines, as the server would send them online. */
 let seatLogs: string[][] = []
 /** Hot-seat under fog: the map is hidden until the player whose turn it is clicks to show it. */
@@ -128,15 +150,26 @@ function sizeCanvas() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 }
 
-/** The seat whose eyes the map shows: this tab's seat online, the active player in hot-seat. */
-function viewer(): number {
+/**
+ * The seat whose eyes the map shows: this tab's seat online, the active player in hot-seat, the chosen
+ * seat in a replay. Null shows everything: a replay watched as everyone, and the map editor.
+ */
+function viewer(): number | null {
+  if (replay) return replay.seat
+  if (editing) return null
   return online?.seat ?? state.activeSeat
 }
 
-/** The unit on a tile as the viewer sees it: enemy submerged Submarines are hidden unless adjacent to one of theirs. */
+/** Whether the viewer sees a unit: enemy submerged Submarines are hidden unless adjacent to one of theirs. */
+function sees(unit: Unit): boolean {
+  const seat = viewer()
+  return seat === null || unitVisible(state, seat, unit)
+}
+
+/** The unit on a tile as the viewer sees it. */
 function visibleUnitAt(t: Tile): Unit | undefined {
   const unit = unitAt(state, t)
-  return unit && unitVisible(state, viewer(), unit) ? unit : undefined
+  return unit && sees(unit) ? unit : undefined
 }
 
 const key = (t: Tile) => t.row * state.width + t.col
@@ -277,11 +310,18 @@ function drawUnit(unit: Unit, at: Tile) {
   ctx.setLineDash(unit.submerged ? [4, 3] : [])
   ctx.stroke()
   ctx.setLineDash([])
-  ctx.font = "bold 11px system-ui"
+  // A dark outline keeps the label readable on any seat colour and on fogged tiles, where a flying
+  // unit over Woods or Reef can be seen while its tile stays dark.
+  ctx.font = `bold ${unit.type.length > 2 ? 10 : 11}px system-ui`
   ctx.textAlign = "center"
   ctx.textBaseline = "middle"
+  ctx.lineJoin = "round"
+  ctx.lineWidth = 3
+  ctx.strokeStyle = "rgb(0 0 0 / 70%)"
+  ctx.strokeText(unit.type, x, y)
   ctx.fillStyle = "#fff"
   ctx.fillText(unit.type, x, y)
+  ctx.font = "bold 11px system-ui"
   if (!unit.ready && unit.owner === state.activeSeat) {
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
@@ -295,7 +335,8 @@ function drawUnit(unit: Unit, at: Tile) {
     ctx.fillStyle = "#fff"
     ctx.fillText(String(hp), x + r - 1.5, y + r - 3)
   }
-  // Top-left badge: cargo count on transports. Bottom-left: low fuel (F) or ammo (A), as in the source games.
+  // Top-left badge: cargo count on transports. Top-right: low fuel (F) or ammo (A), as in the source games,
+  // clear of the label. Bottom-right: shown HP.
   const cargo = cargoOf(unit).length
   if (cargo > 0) {
     ctx.fillStyle = "#f0e6c0"
@@ -308,9 +349,9 @@ function drawUnit(unit: Unit, at: Tile) {
   const lowAmmo = unit.ammo !== null && type.ammo !== null && unit.ammo <= Math.floor(type.ammo / 3)
   if (lowFuel || lowAmmo) {
     ctx.fillStyle = "#e0b020"
-    ctx.fillRect(x - r - 5, y + r - 10, 13, 13)
+    ctx.fillRect(x + r - 8, y - r - 3, 13, 13)
     ctx.fillStyle = "#111"
-    ctx.fillText(lowFuel ? "F" : "A", x - r + 1.5, y + r - 3)
+    ctx.fillText(lowFuel ? "F" : "A", x + r - 1.5, y - r + 4)
   }
   ctx.textBaseline = "alphabetic"
 }
@@ -334,9 +375,10 @@ function draw() {
   sizeCanvas()
   ctx.clearRect(0, 0, cssWidth, cssHeight)
   for (const t of allTiles()) drawTerrain(t)
-  if (state.settings.fog) {
+  const seat = viewer()
+  if (state.settings.fog && seat !== null) {
     // Fogged tiles: outside the viewer's vision, or Woods and Reef none of its units is next to.
-    const sight = vision(state, viewer())
+    const sight = vision(state, seat)
     for (const t of allTiles()) if (!tileVisible(state, sight, t)) fillHex(t, "rgb(10 14 22 / 58%)")
   }
 
@@ -365,7 +407,7 @@ function draw() {
   const moving = mode.k === "actions" || mode.k === "target" || mode.k === "drop" ? mode : null
   for (const unit of state.units) {
     if (moving && unit.id === moving.unit.id) continue
-    if (!unitVisible(state, viewer(), unit)) continue
+    if (!sees(unit)) continue
     drawUnit(unit, unit)
   }
   if (moving) drawUnit(moving.unit, moving.path[moving.path.length - 1])
@@ -396,13 +438,14 @@ function renderHeader() {
     return
   }
   const seat = state.activeSeat
-  const mine = online?.seat === seat
+  const mine = online?.seat === seat && !replay
   const whose = mine ? "Your turn" : `${SEAT_NAMES[seat]}'s turn`
   const fog = state.settings.fog ? ` · <span class="fog" title="Fog of war: you see only what your units and properties see">Fog</span>` : ""
-  $("#turn").innerHTML = state.winner === null ? `${dot(seat)}Day ${state.day} · ${whose}${fog}` : `${dot(state.winner)}${SEAT_NAMES[state.winner]} wins`
+  const prefix = replay ? "Replay · " : ""
+  $("#turn").innerHTML = prefix + (state.winner === null ? `${dot(seat)}Day ${state.day} · ${whose}${fog}` : `${dot(state.winner)}${SEAT_NAMES[state.winner]} wins`)
   $("#funds").innerHTML = state.players
     .map((p, i) => {
-      const you = online?.seat === i ? " (you)" : ""
+      const you = online?.seat === i && !replay ? " (you)" : ""
       const misses = online?.match?.misses[i] ? ` · missed ${online.match.misses[i]}` : ""
       const funds = p.funds === null ? `<span title="Hidden by fog of war">?</span>` : money(p.funds)
       const doctrine = state.settings.doctrines ? ` <span class="fog" title="Doctrine: decides which units this seat can build">${rules.doctrines[state.settings.doctrines[i]].name}</span>` : ""
@@ -411,7 +454,11 @@ function renderHeader() {
     .join("")
   endTurnButton.disabled = !canAct()
   resignButton.disabled = !canAct()
-  if (online) {
+  $("#doctrine-hint").hidden = state.settings.unitSet !== "doctrines"
+  endTurnButton.hidden = !!replay
+  resignButton.hidden = !!replay
+  $("#presence").hidden = !online || !!replay
+  if (online && !replay) {
     const presence = $("#presence")
     presence.hidden = false
     presence.innerHTML = !online.socket
@@ -427,10 +474,10 @@ function renderHeader() {
 function renderClock() {
   const over = state.winner !== null
   const mine = online?.seat === state.activeSeat
-  document.title = over ? "Strategy game" : mine ? "Your turn · Strategy game" : `${SEAT_NAMES[state.activeSeat]}'s turn · Strategy game`
+  document.title = replay ? "Replay · Strategy game" : over ? "Strategy game" : mine ? "Your turn · Strategy game" : `${SEAT_NAMES[state.activeSeat]}'s turn · Strategy game`
   const clock = $("#clock")
   const deadline = online?.match?.deadline ?? null
-  if (!online || deadline === null || over) {
+  if (!online || deadline === null || over || replay) {
     clock.hidden = true
     return
   }
@@ -453,9 +500,10 @@ function renderInfo() {
     info.innerHTML = `<h2>Info</h2><p class="hint">Point at a tile to see its terrain and unit.</p>`
     return
   }
-  const terrain = terrainAt(state, tile)
+  // An imported map in the editor may hold terrain ids the rules do not know.
+  const terrain = terrainAt(state, tile) as ReturnType<typeof terrainAt> | undefined
   const property = propertyAt(state, tile)
-  let html = `<h2>${terrain.name} (${tile.col},${tile.row})</h2><dl><dt>Defense</dt><dd>${"★".repeat(terrain.defense) || "none"}</dd>`
+  let html = `<h2>${terrain?.name ?? state.tiles[key(tile)]} (${tile.col},${tile.row})</h2><dl><dt>Defense</dt><dd>${"★".repeat(terrain?.defense ?? 0) || "none"}</dd>`
   if (property) {
     html += `<dt>Owner</dt><dd>${property.owner === null ? "Neutral" : dot(property.owner) + SEAT_NAMES[property.owner]}</dd>`
     html += `<dt>Capture</dt><dd>${property.capture} / 20</dd>`
@@ -517,7 +565,7 @@ function renderTooltip() {
 
 function render() {
   draw()
-  renderHeader()
+  if (!editing) renderHeader()
   renderInfo()
   renderTooltip()
 }
@@ -621,7 +669,7 @@ function describe(e: GameEvent, before: GameState): string | null {
     case "turnStarted":
       return `Day ${e.day}: ${SEAT_NAMES[e.seat]}'s turn${e.income === null ? "" : `, income ${money(e.income)}`}`
     case "eliminated":
-      return `${SEAT_NAMES[e.seat]} is eliminated: ${e.reason === "hq" ? "HQ captured" : e.reason === "resign" ? "resigned or forfeited" : "no units left"}`
+      return `${SEAT_NAMES[e.seat]} is eliminated: ${e.reason === "hq" ? `HQ captured${e.capturer === undefined ? "" : ` by ${SEAT_NAMES[e.capturer]}`}` : e.reason === "resign" ? "resigned or forfeited" : "no units left"}`
     case "matchOver":
       return `${SEAT_NAMES[e.winner]} wins the match`
   }
@@ -654,6 +702,7 @@ function run(command: Command) {
     back()
     return
   }
+  hotLog.push({ seq: hotLog.length + 1, seat: before.activeSeat, command, rolls, auto: false, at: Date.now() })
   full = result.state
   state = playerView(full, full.activeSeat)
   mode = { k: "idle" }
@@ -688,10 +737,15 @@ function run(command: Command) {
 
 /** Describes an event as `seat` would read it, naming units from that seat's views before and after. */
 function describeFor(e: GameEvent, before: GameState, seat: number): string | null {
+  return describeIn(e, playerView(before, seat), playerView(full, seat))
+}
+
+/** Describes an event of the command that turned `before` into `after`, naming units from those states. */
+function describeIn(e: GameEvent, before: GameState, after: GameState): string | null {
   const shown = state
-  state = playerView(full, seat)
+  state = after
   try {
-    return describe(e, playerView(before, seat))
+    return describe(e, before)
   } finally {
     state = shown
   }
@@ -827,7 +881,14 @@ function back() {
 
 canvas.addEventListener("click", (ev) => {
   const t = tileFromEvent(ev)
-  if (!t || state.winner !== null || online?.waiting) return
+  if (editing || !t) return
+  if (replay) {
+    // A replay only shows: clicking a unit shows its move range.
+    selectAt(t)
+    render()
+    return
+  }
+  if (state.winner !== null || online?.waiting) return
   switch (mode.k) {
     case "idle":
     case "inspect":
@@ -867,8 +928,18 @@ canvas.addEventListener("mousemove", (ev) => {
   const t = tileFromEvent(ev)
   if (t && hover && sameTile(t, hover)) return
   hover = t
+  if (editing && painting && t) paint(t)
   render()
 })
+
+canvas.addEventListener("mousedown", (ev) => {
+  const t = tileFromEvent(ev)
+  if (!editing || !t || ev.button !== 0) return
+  painting = true
+  paint(t)
+  render()
+})
+addEventListener("mouseup", () => (painting = false))
 
 canvas.addEventListener("mouseleave", () => {
   hover = null
@@ -881,6 +952,10 @@ canvas.addEventListener("contextmenu", (ev) => {
 })
 
 document.addEventListener("keydown", (ev) => {
+  if (replay && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+    replayGo(replay.step + (ev.key === "ArrowLeft" ? -1 : 1))
+    return
+  }
   if (ev.key === "Escape" && !online?.waiting) back()
 })
 
@@ -900,11 +975,17 @@ function showGameOver(events: GameEvent[]) {
   const elimination = events.find((e) => e.e === "eliminated")
   const how = elimination?.e === "eliminated" ? `, ${HOW[elimination.reason]}` : ""
   const overlay = $("#game-over")
-  overlay.innerHTML = `<div><h1 style="color:${SEAT_COLORS[winner]}">${SEAT_NAMES[winner]} wins</h1><p>on day ${state.day}${how}.</p><button>${online ? "View the map" : "New match"}</button></div>`
+  overlay.innerHTML = `<div><h1 style="color:${SEAT_COLORS[winner]}">${SEAT_NAMES[winner]} wins</h1><p>on day ${state.day}${how}.</p><button>${online ? "View the map" : "New match"}</button> <button class="secondary">Watch the replay</button></div>`
   overlay.hidden = false
-  overlay.querySelector("button")!.addEventListener("click", () => {
+  const [close, watch] = Array.from(overlay.querySelectorAll("button"))
+  close.addEventListener("click", () => {
     overlay.hidden = true
     if (!online) newMatch()
+  })
+  watch.addEventListener("click", () => {
+    overlay.hidden = true
+    if (online) void openReplay(online.matchId, true)
+    else startReplay(hotStart, hotLog, () => (state = full))
   })
 }
 
@@ -937,11 +1018,17 @@ function unitSetSettings(unitSet: string, box: HTMLElement) {
 }
 
 function newMatch() {
-  const map = MAPS[Number(mapChoice.value)]
+  if (replay) {
+    replay.back = null
+    stopReplay()
+  }
+  const map = hotMaps[Number(mapChoice.value)]
   doctrineChoice.hidden = unitSetChoice.value !== "doctrines"
   doctrineFields(doctrineChoice, map.seats, newMatch)
   full = createGame(map, { fog: fogChoice.checked, ...unitSetSettings(unitSetChoice.value, doctrineChoice) })
   state = playerView(full, full.activeSeat)
+  hotStart = full
+  hotLog = []
   seatLogs = full.players.map(() => [])
   handover = false
   handoverPanel.hidden = true
@@ -995,6 +1082,7 @@ function startOnline(matchId: string) {
   unitSetChoice.parentElement!.hidden = true
   doctrineChoice.hidden = true
   $("#new-match").hidden = true
+  $("#editor-link").hidden = true
   if (!token) {
     online.error = "Open this match with its seat link."
     render()
@@ -1040,6 +1128,12 @@ function receive(msg: ServerMessage<GameState>) {
   const o = online!
   switch (msg.t) {
     case "welcome": {
+      if (replay) {
+        // A reconnect while watching the replay: show the fresh view once the replay closes.
+        const view = msg.view
+        replay.back = () => (state = view)
+        break
+      }
       const first = o.seat === null
       o.seat = msg.seat
       o.seq = msg.seq ?? -1
@@ -1065,6 +1159,7 @@ function receive(msg: ServerMessage<GameState>) {
       for (const e of msg.events) {
         const text = describe(e, before)
         if (text) addLog(text)
+        if (e.e === "eliminated" && e.seat === o.seat && state.winner === null) showBanner("You are eliminated", SEAT_COLORS[e.seat])
         if (e.e === "turnStarted") {
           const whose = e.seat === o.seat ? "Your turn" : `${SEAT_NAMES[e.seat]}'s turn`
           showBanner(`Day ${e.day} · ${whose}`, SEAT_COLORS[e.seat])
@@ -1102,6 +1197,7 @@ function setUpCreateForm() {
   const doctrines = $("#create-doctrines")
   const showDoctrines = () => {
     doctrines.hidden = unitSet.value !== "doctrines"
+    $("#create-doctrines-hint").hidden = unitSet.value !== "doctrines"
     doctrineFields(doctrines, MAPS.find((m) => m.name === map.value)!.seats)
   }
   unitSet.addEventListener("change", showDoctrines)
@@ -1133,11 +1229,424 @@ function setUpCreateForm() {
   })
 }
 
+// ---- Replays (milestone 6) ----
+
+interface Replay {
+  /** The full state before the first command and after each command. */
+  states: GameState[]
+  /** The full events of each command; index 0 is empty. */
+  events: GameEvent[][]
+  log: LogEntry[]
+  step: number
+  /** The seat whose view is shown, or null for everything. */
+  seat: number | null
+  timer: number | null
+  /** Log lines with the step each belongs to, by the seat they are told to ("null" for everyone). */
+  lines: Map<string, { step: number; text: string }[]>
+  /** Restores what the page showed before the replay; null when there is nothing to go back to. */
+  back: (() => void) | null
+  savedLog: Element[]
+}
+
+let replay: Replay | null = null
+const replaySeat = $<HTMLSelectElement>("#replay-seat")
+const replayRange = $<HTMLInputElement>("#replay-step")
+const replayPlay = $<HTMLButtonElement>("#replay-play")
+
+/** Fetches a finished online match's replay; the server refuses it while the match runs. */
+async function openReplay(matchId: string, canGoBack: boolean) {
+  try {
+    const res = await fetch(`/api/matches/${matchId}/replay`)
+    const body = await res.json()
+    if (!res.ok) throw new Error(body.error ?? `the server answered ${res.status}`)
+    const r = body as ReplayResponse<GameState>
+    const view = state
+    $("#board").hidden = false
+    startReplay(r.start, r.log, canGoBack ? () => (state = view) : null)
+  } catch (e) {
+    const text = `No replay: ${(e as Error).message}`
+    if (canGoBack) addLog(text)
+    else $("#turn").innerHTML = `<span class="error">${text}</span>`
+  }
+}
+
+/** Replays `log` from `start` with the engine, which gives the full state after every command. */
+function startReplay(start: GameState, log: LogEntry[], back: (() => void) | null) {
+  const states = [start]
+  const events: GameEvent[][] = [[]]
+  const savedLog = Array.from(logList.children)
+  logList.replaceChildren()
+  try {
+    for (const entry of log) {
+      const r = apply(states.at(-1)!, entry.command, entry.rolls)
+      states.push(r.state)
+      events.push(r.events)
+    }
+  } catch (e) {
+    addLog(`The replay stops after command ${states.length - 1}: ${(e as Error).message}`)
+  }
+  replay = { states, events, log, step: 0, seat: null, timer: null, lines: new Map(), back, savedLog }
+  mode = { k: "idle" }
+  hideMenu()
+  handoverPanel.hidden = true
+  $("#replay").hidden = false
+  $("#replay-close").hidden = !back
+  replaySeat.replaceChildren(new Option("Everyone", ""), ...start.players.map((_, i) => new Option(SEAT_NAMES[i], String(i))))
+  replayRange.max = String(states.length - 1)
+  sizeCanvas()
+  replayGo(0)
+}
+
+function stopReplay() {
+  if (!replay) return
+  if (replay.timer !== null) clearInterval(replay.timer)
+  const { back, savedLog } = replay
+  replay = null
+  $("#replay").hidden = true
+  mode = { k: "idle" }
+  logList.replaceChildren(...savedLog)
+  back?.()
+  render()
+}
+
+/** Shows the state after `step` commands, as everyone or as the chosen seat saw it. */
+function replayGo(step: number) {
+  const r = replay!
+  r.step = Math.max(0, Math.min(r.states.length - 1, step))
+  const full = r.states[r.step]
+  state = r.seat === null ? full : playerView(full, r.seat)
+  mode = { k: "idle" }
+  hideMenu()
+  const entry = r.log[r.step - 1]
+  const by = entry ? ` · ${SEAT_NAMES[entry.seat]}: ${entry.command.c}${entry.auto ? " (missed deadline)" : ""}` : ""
+  $("#replay-status").textContent = `Command ${r.step} of ${r.states.length - 1}${by}`
+  replayRange.value = String(r.step)
+  logList.replaceChildren()
+  for (const line of replayLines(r.seat)) if (line.step <= r.step) addLog(line.text)
+  render()
+}
+
+/** The log as `seat` was told it, or all of it for everyone; computed once per seat. */
+function replayLines(seat: number | null) {
+  const r = replay!
+  let lines = r.lines.get(String(seat))
+  if (lines) return lines
+  lines = [{ step: 0, text: `Day 1: ${SEAT_NAMES[r.states[0].activeSeat]}'s turn` }]
+  for (let i = 1; i < r.states.length; i++) {
+    const [before, after] = [r.states[i - 1], r.states[i]]
+    const events = seat === null ? r.events[i] : eventsFor(before, after, r.events[i], seat)
+    const [b, a] = seat === null ? [before, after] : [playerView(before, seat), playerView(after, seat)]
+    for (const e of events) {
+      const text = describeIn(e, b, a)
+      if (text) lines.push({ step: i, text })
+    }
+  }
+  r.lines.set(String(seat), lines)
+  return lines
+}
+
+/** Steps after which a turn has started, and 0. */
+function turnSteps(): number[] {
+  return replay!.events.flatMap((events, i) => (i === 0 || events.some((e) => e.e === "turnStarted") ? [i] : []))
+}
+
+function replayPause() {
+  if (replay?.timer != null) clearInterval(replay.timer)
+  if (replay) replay.timer = null
+  replayPlay.textContent = "Play"
+}
+
+$("#replay-first").addEventListener("click", () => replayGo(0))
+$("#replay-last").addEventListener("click", () => replayGo(Infinity))
+$("#replay-prev").addEventListener("click", () => replayGo(replay!.step - 1))
+$("#replay-next").addEventListener("click", () => replayGo(replay!.step + 1))
+$("#replay-prev-turn").addEventListener("click", () => replayGo(turnSteps().filter((k) => k < replay!.step).at(-1) ?? 0))
+$("#replay-next-turn").addEventListener("click", () => replayGo(turnSteps().find((k) => k > replay!.step) ?? Infinity))
+replayRange.addEventListener("input", () => replayGo(Number(replayRange.value)))
+replaySeat.addEventListener("change", () => {
+  replay!.seat = replaySeat.value === "" ? null : Number(replaySeat.value)
+  replayGo(replay!.step)
+})
+replayPlay.addEventListener("click", () => {
+  const r = replay!
+  if (r.timer !== null) return replayPause()
+  if (r.step === r.states.length - 1) replayGo(0)
+  replayPlay.textContent = "Pause"
+  r.timer = setInterval(() => (r.step < r.states.length - 1 ? replayGo(r.step + 1) : replayPause()), 700) as unknown as number
+})
+$("#replay-close").addEventListener("click", () => {
+  replayPause()
+  stopReplay()
+})
+
+function hideHotSeatControls() {
+  for (const el of [mapChoice.parentElement!, fogChoice.parentElement!, unitSetChoice.parentElement!, doctrineChoice, $("#new-match"), $("#editor-link")]) el.hidden = true
+}
+
+// ---- Map editor (milestone 6) ----
+
+let editing = false
+let painting = false
+let ed: MapFile = blankMap(20, 16, 2)
+let edTerrain = "plains"
+const edOwner = $<HTMLSelectElement>("#ed-owner")
+const edUnit = $<HTMLSelectElement>("#ed-unit")
+const edNote = $("#ed-note")
+
+/** Plains with an HQ and a Factory in a corner for each seat, so a new map starts close to valid. */
+function blankMap(width: number, height: number, seats: number): MapFile {
+  const map: MapFile = { name: "New map", width, height, seats, tiles: Array<string>(width * height).fill("plains"), properties: [], units: [] }
+  const corners = [
+    [1, 1, 1],
+    [width - 2, height - 2, -1],
+    [width - 2, 1, -1],
+    [1, height - 2, 1],
+  ]
+  corners.slice(0, seats).forEach(([col, row, dir], seat) => {
+    for (const [type, c] of [["hq", col], ["factory", col + dir]] as const) {
+      map.tiles[row * width + c] = type
+      map.properties.push({ col: c, row, type, owner: seat })
+    }
+  })
+  return map
+}
+
+/** The map saved by the editor, valid or not; null when there is none or it is not a map's shape. */
+function savedMap(): MapFile | null {
+  try {
+    return asMap(JSON.parse(localStorage.getItem(EDITOR_KEY) ?? "null"))
+  } catch {
+    return null
+  }
+}
+
+/** Checks the shape the editor needs to draw a map; the engine's validation judges the rest. */
+function asMap(v: unknown): MapFile | null {
+  const m = v as MapFile
+  if (typeof m !== "object" || m === null || !Number.isInteger(m.width) || !Number.isInteger(m.height) || !Array.isArray(m.tiles)) return null
+  if (m.width < 1 || m.height < 1 || m.width > 40 || m.height > 40 || m.tiles.length !== m.width * m.height) return null
+  return {
+    name: typeof m.name === "string" ? m.name : "Imported map",
+    width: m.width,
+    height: m.height,
+    seats: Number.isInteger(m.seats) ? m.seats : 2,
+    tiles: m.tiles.map(String),
+    properties: Array.isArray(m.properties) ? m.properties : [],
+    units: Array.isArray(m.units) ? m.units : [],
+  }
+}
+
+/** A drawable game state for the map being edited, which may be invalid; units of unknown types are left out. */
+function editorView(m: MapFile): GameState {
+  return {
+    mapName: m.name,
+    width: m.width,
+    height: m.height,
+    tiles: m.tiles,
+    properties: m.properties.map((p) => ({ ...p, capture: CAPTURE_POINTS })),
+    units: m.units
+      .filter((u) => rules.units[u.type] && SEAT_COLORS[u.owner])
+      .map((u, i) => ({ id: i + 1, type: u.type, owner: u.owner, col: u.col, row: u.row, hp: MAX_HP, fuel: rules.units[u.type].fuel, ammo: rules.units[u.type].ammo, ready: true })),
+    players: Array.from({ length: Math.max(0, Math.min(4, m.seats)) }, () => ({ funds: 0, alive: true, hadUnit: false })),
+    settings: { ...DEFAULT_SETTINGS },
+    day: 1,
+    activeSeat: 0,
+    nextUnitId: m.units.length + 1,
+    winner: null,
+  }
+}
+
+function paint(t: Tile) {
+  const tool = document.querySelector<HTMLInputElement>('input[name="ed-tool"]:checked')!.value
+  const owner = edOwner.value === "" ? null : Number(edOwner.value)
+  if (tool === "terrain") {
+    ed.tiles[t.row * ed.width + t.col] = edTerrain
+    ed.properties = ed.properties.filter((p) => !sameTile(p, t))
+    if (PROPERTY_TYPES.includes(edTerrain as PropertyType)) ed.properties.push({ col: t.col, row: t.row, type: edTerrain as PropertyType, owner })
+  } else if (tool === "unit") {
+    if (owner === null) {
+      edNote.textContent = "Units need a seat: choose an owner other than Neutral."
+      return
+    }
+    ed.units = [...ed.units.filter((u) => !sameTile(u, t)), { col: t.col, row: t.row, type: edUnit.value, owner }]
+  } else {
+    ed.units = ed.units.filter((u) => !sameTile(u, t))
+  }
+  edChanged()
+}
+
+/** Saves the map, redraws it, and re-runs the engine's validation and the balance figures. */
+function edChanged() {
+  localStorage.setItem(EDITOR_KEY, JSON.stringify(ed))
+  state = editorView(ed)
+  edNote.textContent = ""
+  let errors: string[]
+  try {
+    errors = validateMap(ed)
+  } catch (e) {
+    errors = [`The map cannot be read: ${(e as Error).message}`]
+  }
+  const list = $("#ed-errors")
+  list.replaceChildren()
+  for (const text of errors.length ? errors : ["Valid: ready to export and to play"]) {
+    const li = document.createElement("li")
+    li.textContent = text
+    if (!errors.length) li.className = "ok"
+    list.append(li)
+  }
+  for (const id of ["#ed-download", "#ed-copy", "#ed-play"]) $<HTMLButtonElement>(id).disabled = errors.length > 0
+  renderStats()
+  render()
+}
+
+/** Per seat: its start, Infantry walking cost to neutral properties and to the other HQs, and whether it matches Red's. */
+function renderStats() {
+  const box = $("#ed-stats")
+  let stats: ReturnType<typeof mapStats>
+  try {
+    stats = mapStats(ed)
+  } catch {
+    box.innerHTML = `<p class="hint">Fix the map to see balance figures.</p>`
+    return
+  }
+  const key = (s: NonNullable<(typeof stats)[number]>) =>
+    // Pre-deployed units are left out: later seats get Infantry against first-turn advantage on purpose.
+    JSON.stringify([s.owned, s.toNeutral.map((n) => `${n.type}${n.cost}`).sort(), s.toHq.filter((c) => c !== 0).sort()])
+  const red = stats[0] ? key(stats[0]) : null
+  const rows = stats.map((s, seat) => {
+    if (!s) return `<tr><td>${dot(seat)}${SEAT_NAMES[seat] ?? seat}</td><td colspan="5">needs exactly one HQ</td></tr>`
+    const start = (["factory", "airport", "port", "city"] as const).filter((t) => s.owned[t]).map((t) => `${s.owned[t]}${t[0].toUpperCase()}`).join(" ")
+    const near = s.toNeutral.filter((n) => n.cost <= 9).length
+    const first = s.toNeutral.slice(0, 4).map((n) => n.cost).join(", ")
+    const hqs = s.toHq.filter((c, i) => i !== seat).map((c) => c ?? "–").join(", ")
+    return `<tr><td>${dot(seat)}${SEAT_NAMES[seat]}</td><td>${start}</td><td>${s.units.length}</td><td>${near}</td><td>${first}</td><td>${hqs}</td><td>${key(s) === red ? "✓" : "✗"}</td></tr>`
+  })
+  box.innerHTML = `<table><tr><th>Seat</th><th>Start</th><th>Units</th><th title="Neutral properties Infantry reaches from the HQ in three turns (cost 9 or less)">≤3 turns</th><th title="Infantry move cost from the HQ to the nearest neutral properties">Nearest</th><th title="Infantry move cost to the other HQs">To HQs</th><th title="Same start and distances as Red, not counting pre-deployed units">=Red</th></tr>${rows.join("")}</table>
+    <p class="hint">Costs are Infantry movement from each HQ, ignoring units (3 per turn). Later seats usually get a pre-deployed Infantry against first-turn advantage.</p>`
+}
+
+function edResize(width: number, height: number) {
+  width = Math.max(8, Math.min(40, Math.round(width) || ed.width))
+  height = Math.max(8, Math.min(40, Math.round(height) || ed.height))
+  const tiles: string[] = []
+  for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) tiles.push(col < ed.width && row < ed.height ? ed.tiles[row * ed.width + col] : "plains")
+  const inside = (t: Tile) => t.col < width && t.row < height
+  ed = { ...ed, width, height, tiles, properties: ed.properties.filter(inside), units: ed.units.filter(inside) }
+  edLoad()
+}
+
+/** Fills the form from `ed` after it was replaced, then redraws. */
+function edLoad() {
+  $<HTMLInputElement>("#ed-name").value = ed.name
+  $<HTMLSelectElement>("#ed-seats").value = String(ed.seats)
+  $<HTMLInputElement>("#ed-width").value = String(ed.width)
+  $<HTMLInputElement>("#ed-height").value = String(ed.height)
+  const owner = edOwner.value
+  edOwner.replaceChildren(new Option("Neutral", ""), ...Array.from({ length: Math.max(2, Math.min(4, ed.seats)) }, (_, i) => new Option(SEAT_NAMES[i], String(i))))
+  edOwner.value = Array.from(edOwner.options).some((o) => o.value === owner) ? owner : "0"
+  hover = null
+  edChanged()
+}
+
+function startEditor() {
+  editing = true
+  document.body.classList.add("editing")
+  hideHotSeatControls()
+  for (const el of [$("#funds"), endTurnButton, $("#online"), logList.parentElement!, $("aside > p.hint")]) el.hidden = true
+  const link = $<HTMLAnchorElement>("#editor-link")
+  link.hidden = false
+  link.textContent = "Back to the game"
+  link.href = "/"
+  $("#turn").textContent = "Map editor"
+  document.title = "Map editor · Strategy game"
+  $("#editor").hidden = false
+
+  const palette = $("#ed-terrain")
+  for (const id of Object.keys(rules.terrain)) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.innerHTML = `<span class="swatch" style="background:${TERRAIN_COLORS[id] ?? PROPERTY_GREY}"></span>${rules.terrain[id].name}`
+    button.classList.toggle("on", id === edTerrain)
+    button.addEventListener("click", () => {
+      edTerrain = id
+      palette.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button))
+      document.querySelector<HTMLInputElement>('input[name="ed-tool"][value="terrain"]')!.checked = true
+    })
+    palette.append(button)
+  }
+  for (const id of ENABLED_UNITS) edUnit.add(new Option(`${rules.units[id].name} (${id})`, id))
+  const open = $<HTMLSelectElement>("#ed-open")
+  MAPS.forEach((m, i) => open.add(new Option(m.name, String(i))))
+  open.addEventListener("change", () => {
+    if (open.value === "") return
+    ed = structuredClone(MAPS[Number(open.value)])
+    open.value = ""
+    edLoad()
+  })
+  $("#ed-import").addEventListener("change", async (ev) => {
+    const file = (ev.target as HTMLInputElement).files?.[0]
+    if (!file) return
+    let map: MapFile | null = null
+    try {
+      map = asMap(JSON.parse(await file.text()))
+    } catch {
+      // Not JSON; reported below.
+    }
+    if (!map) {
+      edNote.textContent = `${file.name} is not a map file: it needs width and height up to 40 and one tile id per tile.`
+      return
+    }
+    ed = map
+    edLoad()
+  })
+  $("#ed-name").addEventListener("input", (ev) => {
+    ed.name = (ev.target as HTMLInputElement).value
+    edChanged()
+  })
+  $("#ed-seats").addEventListener("change", (ev) => {
+    ed.seats = Number((ev.target as HTMLSelectElement).value)
+    edLoad()
+  })
+  $("#ed-resize").addEventListener("click", () => edResize(Number($<HTMLInputElement>("#ed-width").value), Number($<HTMLInputElement>("#ed-height").value)))
+  $("#ed-new").addEventListener("click", () => {
+    if (!confirm("Start a new blank map? The current one is replaced.")) return
+    ed = blankMap(20, 16, Number($<HTMLSelectElement>("#ed-seats").value))
+    edLoad()
+  })
+  const exported = () => formatMap({ ...ed, properties: [...ed.properties].sort((a, b) => a.row - b.row || a.col - b.col) })
+  $("#ed-download").addEventListener("click", () => {
+    const a = document.createElement("a")
+    a.href = URL.createObjectURL(new Blob([exported()], { type: "application/json" }))
+    a.download = `${ed.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "map"}.json`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  })
+  $("#ed-copy").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(exported())
+    edNote.textContent = "Copied. Save it as a file in maps/ to make it a built-in map."
+  })
+  $("#ed-play").addEventListener("click", () => (location.href = "/?map=editor"))
+  ed = savedMap() ?? blankMap(20, 16, 2)
+  edLoad()
+}
+
 const matchPath = location.pathname.match(/^\/m\/([0-9a-f]{64})\/?$/)
+const replayPath = location.pathname.match(/^\/r\/([0-9a-f]{64})\/?$/)
 if (matchPath) {
   startOnline(matchPath[1])
+} else if (replayPath) {
+  hideHotSeatControls()
+  $("#online").hidden = true
+  $("#board").hidden = true
+  $("#turn").textContent = "Loading the replay…"
+  void openReplay(replayPath[1], false)
+} else if (location.pathname === "/editor" || location.pathname === "/editor/") {
+  startEditor()
 } else {
-  for (const [i, map] of MAPS.entries()) mapChoice.add(new Option(map.name, String(i)))
+  const custom = savedMap()
+  if (custom && validateMap(custom).length === 0) hotMaps = [...MAPS, custom]
+  for (const [i, map] of hotMaps.entries()) mapChoice.add(new Option(i < MAPS.length ? map.name : `${map.name} (editor)`, String(i)))
+  if (new URLSearchParams(location.search).get("map") === "editor" && hotMaps.length > MAPS.length) mapChoice.value = String(MAPS.length)
   mapChoice.addEventListener("change", newMatch)
   fogChoice.addEventListener("change", newMatch)
   unitSetChoice.addEventListener("change", newMatch)

@@ -30,7 +30,7 @@ export default {
       const { tokens } = (await res.json()) as { tokens: string[] }
       return json({ matchId: id.toString(), tokens } satisfies CreateMatchResponse, 201)
     }
-    const m = url.pathname.match(/^\/api\/matches\/([0-9a-f]{64})\/(ws|stats)$/)
+    const m = url.pathname.match(/^\/api\/matches\/([0-9a-f]{64})\/(ws|stats|replay)$/)
     if (m) {
       let id: DurableObjectId
       try {
@@ -72,6 +72,7 @@ class SqlStorage implements RoomStorage {
     storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS match (id INTEGER PRIMARY KEY CHECK (id = 0), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 0), seq INTEGER NOT NULL, state TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS start (id INTEGER PRIMARY KEY CHECK (id = 0), state TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, seat INTEGER NOT NULL, command TEXT NOT NULL, rolls TEXT NOT NULL, auto INTEGER NOT NULL, at INTEGER NOT NULL);
     `)
   }
@@ -87,6 +88,7 @@ class SqlStorage implements RoomStorage {
     this.storage.transactionSync(() => {
       this.storage.sql.exec("INSERT INTO match (id, data) VALUES (0, ?)", JSON.stringify(match))
       this.storage.sql.exec("INSERT INTO snapshot (id, seq, state) VALUES (0, 0, ?)", JSON.stringify(state))
+      this.storage.sql.exec("INSERT INTO start (id, state) VALUES (0, ?)", JSON.stringify(state))
     })
   }
 
@@ -104,6 +106,11 @@ class SqlStorage implements RoomStorage {
         e.at,
       )
     })
+  }
+
+  start(): GameState | null {
+    const row = this.storage.sql.exec<{ state: string }>("SELECT state FROM start").toArray()[0]
+    return row ? JSON.parse(row.state) : null
   }
 
   log(): LogEntry[] {
@@ -136,6 +143,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (path === "/create") return json({ tokens: await this.room.create(await request.json()) })
       if (!this.room.exists()) return json({ error: "No such match" }, 404)
       if (path === "/stats") return json(this.room.stats())
+      if (path === "/replay") return json(this.room.replay())
       if (path === "/ws") {
         if (request.headers.get("Upgrade") !== "websocket") return json({ error: "Expected a WebSocket upgrade" }, 426)
         const pair = new WebSocketPair()

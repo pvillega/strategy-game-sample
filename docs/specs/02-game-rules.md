@@ -67,6 +67,8 @@ Validation: every seat has exactly one HQ and at least one Factory; every proper
 
 Map design guidance, from the AWBW community's practice on square maps: start two-player maps near 16×16 to 20×20 and adjust once hex maps have been played, give each seat two starting Factories, give the second seat one pre-deployed Infantry to offset first-turn advantage, and do not put neutral Factories in the contested centre.
 
+**Decision (milestone 6):** with more seats the advantage grows down the turn order, so seat k of n seats starts with round(2k / n) pre-deployed Infantry: none for the first seat, one for the second of two, one each for the second and third of three, and one, one, and two for the second to fourth of four. The built-in maps follow this, give every seat an HQ, a City, and two Factories, have no neutral Factories, and are exactly symmetric: each seat's surroundings are a rotation or mirror image of every other seat's, so Infantry walking costs from each HQ to every neutral property and to the other HQs are the same lists for every seat (checked by an engine test). Whether that is balanced in play needs playtests; see `05-roadmap.md`.
+
 ## Turn structure
 
 A day is one turn per surviving seat, in seat order. Day 1 starts with seat 0.
@@ -192,6 +194,13 @@ A player is eliminated when:
 - **HQ capture.** An enemy captures their HQ. Their units are removed, all their properties pass to the capturer, and the HQ becomes a City.
 - **Rout.** Their last unit is destroyed or deleted. This applies only once they have had at least one unit. Their properties become neutral and their HQ becomes a neutral City.
 - **Resignation or forfeit.** They resign, or miss the turn deadline twice in a row. Treated as a rout.
+
+With three or four players (**Decision**, milestone 6):
+
+- An eliminated seat takes no more turns: play passes to the next surviving seat in seat order, and a new day starts each time play passes seat 0, whether or not seat 0 survives. Fuel upkeep that routs a seat at the start of its turn passes its turn too.
+- When an HQ capture hands properties to the capturer, a third seat's unit capturing one of them keeps its progress; the capturer's own unit on one has nothing left to capture, so its progress resets.
+- An elimination is public. Under fog every seat is told of it (the `eliminated` event, with the capturer for an HQ capture), and every seat's last known owner of the eliminated seat's properties becomes the new owner, in sight or not. The capture itself, and the units removed, are shown only to seats that saw them.
+- The deadline counts misses per seat. A forfeit eliminates only the seat that missed; the match goes on while two or more seats remain, and the next seat gets a fresh deadline.
 
 The last player standing wins. If a day limit is set and reached, the player with the most properties wins, and a tie for most is a draw.
 

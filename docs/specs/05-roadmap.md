@@ -66,10 +66,13 @@ Done means: the worked examples in `06-drones-and-doctrines.md` pass as engine t
 
 ## Milestone 6: maps and more players
 
-- [ ] Map editor in the browser with validation and export
-- [ ] Three- and four-player maps and elimination rules
-- [ ] A starter set of balanced maps with first-turn-advantage counters
-- [ ] Replay viewer from the command log
+- [x] Map editor in the browser with validation and export (`/editor`): paints terrain, properties, and units, validates with the engine's `validateMap`, shows each seat's balance figures (`mapStats`), and exports in the format of the files in `maps/` (`formatMap`); a valid map can be played hot-seat
+- [x] Three- and four-player maps and elimination rules: turn order passes over eliminated seats, per-seat views and fog with up to four seats, and the deadline forfeits one seat without ending the match (rules in `02-game-rules.md`)
+- [x] Starter maps with first-turn-advantage counters: Twin Rivers and Coral Strait (two seats), Tri Valley (three seats, 22×21, 120° rotation), Four Corners (four seats, 25×19, mirrored both ways)
+- [x] Replay viewer from the command log (`/r/<matchId>` and the game-over screen), as everyone or as one seat; served only once the match is over (`04-multiplayer-architecture.md`)
+- [ ] Playtest the starter maps, above all the three- and four-player ones, and tune the compensation Infantry and property placement
+
+Checked statically, not in play: every starter map is exactly symmetric for its seats, every seat starts with an HQ, a City, and two Factories, no map has a neutral Factory, and Infantry walking costs from each HQ to each neutral property and to the other HQs are the same for every seat. Tri Valley: 25 neutral properties (22 Cities, 3 Airports), 11 of them within 9 movement (three Infantry turns) of each HQ, nearest at 2, 4, 4, 6, 6; each HQ is 16 from both others. Four Corners: 40 neutral properties (36 Cities, 4 Airports), 15 within 9 of each HQ, nearest at 2, 3, 4, 4, 5; HQs are 12, 16, and 22 from the other three, so each seat has a near and a far neighbour. Whether round(2k / n) Infantry is the right counter, and whether the centre of Four Corners decides too much, needs human playtests.
 
 ## Later, unordered
 

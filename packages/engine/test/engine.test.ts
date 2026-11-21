@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import twinRivers from "../../../maps/twin-rivers.json"
 import coralStrait from "../../../maps/coral-strait.json"
+import triValley from "../../../maps/tri-valley.json"
+import fourCorners from "../../../maps/four-corners.json"
 import type { Action, Command, Tile } from "@game/protocol"
 import {
   ENABLED_UNITS,
@@ -15,7 +17,9 @@ import {
   distance,
   eventsFor,
   findUnit,
+  formatMap,
   idRollsNeeded,
+  mapStats,
   neighbours,
   pathTo,
   pixelToTile,
@@ -139,10 +143,48 @@ describe("combat formula", () => {
   })
 })
 
+const STARTER_MAPS = [twinRivers, coralStrait, triValley, fourCorners] as MapFile[]
+
 describe("maps", () => {
   it("accepts the built-in maps", () => {
-    expect(validateMap(twinRivers as MapFile)).toEqual([])
-    expect(validateMap(coralStrait as MapFile)).toEqual([])
+    for (const map of STARTER_MAPS) expect(validateMap(map)).toEqual([])
+    expect(STARTER_MAPS.map((m) => m.seats)).toEqual([2, 2, 3, 4])
+  })
+
+  it("gives every seat of a starter map the same start and distances, and later seats Infantry by turn order", () => {
+    for (const map of STARTER_MAPS) {
+      const stats = mapStats(map).map((s) => s!)
+      const costs = (s: (typeof stats)[number]) => ({
+        owned: s.owned,
+        neutral: s.toNeutral.map((n) => `${n.type} ${n.cost}`).sort(),
+        hqs: s.toHq.filter((c) => c !== 0).sort(),
+      })
+      for (const s of stats) {
+        expect(costs(s), `${map.name} seat ${s.seat}`).toEqual(costs(stats[0]))
+        // The first-turn counter of 02-game-rules.md: seat k of n starts with round(2k / n) Infantry.
+        expect(s.units, `${map.name} seat ${s.seat}`).toEqual(Array(Math.round((2 * s.seat) / map.seats)).fill("INF"))
+      }
+      expect(stats[0].owned.factory).toBe(2)
+      // No neutral Factory anywhere, so none in the contested centre.
+      expect(map.properties.filter((p) => p.type === "factory" && p.owner === null)).toEqual([])
+    }
+  })
+
+  it("measures Infantry walking cost from each HQ, and formats maps as the files in maps/ are", () => {
+    const [red, blue] = mapStats(testMap())
+    // Seat 0's HQ (0,0) to the City (4,4): six steps of cost 1; to seat 1's HQ (7,7): eleven.
+    expect(red!.toNeutral).toEqual([{ type: "city", col: 4, row: 4, cost: 6 }])
+    expect(red!.toHq).toEqual([0, 11])
+    expect(blue!.owned).toMatchObject({ hq: 1, factory: 1, city: 0 })
+    // Rivers (cost 2 for Infantry) on both of the HQ's neighbours make every way one more.
+    const map = testMap({ tiles: testMap().tiles.map((id, i) => ([1, 8].includes(i) ? "river" : id)) })
+    expect(mapStats(map)[0]!.toNeutral[0].cost).toBe(7)
+    expect(mapStats({ ...map, properties: map.properties.filter((p) => p.type !== "hq" || p.owner !== 1) })[1]).toBeNull()
+    expect(JSON.parse(formatMap(fourCorners as MapFile))).toEqual(fourCorners)
+    // One line of tiles per map row, as in maps/twin-rivers.json.
+    const rows = formatMap(twinRivers as MapFile).split("\n").filter((line) => line.startsWith('    "'))
+    expect(rows).toHaveLength(14)
+    expect(rows[0]).toBe(`    ${twinRivers.tiles.slice(0, 18).map((id) => `"${id}"`).join(", ")},`)
   })
 
   it("gives every seat on Coral Strait a Factory, Airport, and Port, with the Ports joined by sea", () => {
@@ -743,6 +785,136 @@ describe("fog of war", () => {
     expect(eventsFor(s, state, events, 0)).toEqual([{ e: "moved", unit: tank.id, path: [t(2, 1)] }])
     expect(eventsFor(s, state, events, 1)).toEqual(events)
     expect(ids(state, 0)).not.toContain(tank.id)
+  })
+})
+
+describe("three and four players", () => {
+  // A 12×12 plains map with an HQ, a Factory, and a City in each corner: seat 0 top left, then clockwise.
+  function seatsMap(seats: number): MapFile {
+    const corners = [
+      [0, 0, 1, 0, 0, 1],
+      [11, 0, 10, 0, 11, 1],
+      [11, 11, 10, 11, 11, 10],
+      [0, 11, 1, 11, 0, 10],
+    ]
+    const properties: MapFile["properties"] = corners.slice(0, seats).flatMap(([hc, hr, fc, fr, cc, cr], seat) => [
+      { col: hc, row: hr, type: "hq" as const, owner: seat },
+      { col: fc, row: fr, type: "factory" as const, owner: seat },
+      { col: cc, row: cr, type: "city" as const, owner: seat },
+    ])
+    properties.push({ col: 6, row: 6, type: "city", owner: null })
+    const tiles = Array<string>(144).fill("plains")
+    for (const p of properties) tiles[p.row * 12 + p.col] = p.type
+    return { name: "Corners", width: 12, height: 12, seats, tiles, properties, units: [] }
+  }
+  const prop = (s: GameState, col: number, row: number) => s.properties.find((p) => p.col === col && p.row === row)!
+
+  it("passes over eliminated seats in turn order, starting a new day each time play passes seat 0", () => {
+    let s = createGame(seatsMap(4))
+    for (let seat = 0; seat < 4; seat++) place(s, "INF", seat, 5 + (seat % 2), 5 + (seat >> 1))
+    const turns: [number, number][] = []
+    const step = (command: Command) => {
+      const r = apply(s, command)
+      s = r.state
+      turns.push([s.day, s.activeSeat])
+      return r.events
+    }
+    step({ c: "endTurn" })
+    expect(step({ c: "resign" }).slice(0, 2)).toEqual([
+      { e: "eliminated", seat: 1, reason: "resign" },
+      { e: "turnStarted", seat: 2, day: 1, income: 3000 },
+    ])
+    expect(prop(s, 11, 0)).toMatchObject({ type: "city", owner: null })
+    expect(s.units.map((u) => u.owner)).toEqual([0, 2, 3])
+    step({ c: "endTurn" })
+    step({ c: "endTurn" })
+    step({ c: "resign" }) // seat 0 leaves on day 2
+    step({ c: "endTurn" })
+    step({ c: "endTurn" })
+    const last = step({ c: "resign" }) // seat 2 leaves on day 3, after play passed the empty seat 0
+    expect(turns).toEqual([[1, 1], [1, 2], [1, 3], [2, 0], [2, 2], [2, 3], [3, 2], [3, 2]])
+    expect(last).toEqual([
+      { e: "eliminated", seat: 2, reason: "resign" },
+      { e: "matchOver", winner: 3 },
+    ])
+  })
+
+  it("hands an HQ-captured seat's properties to the capturer, keeps a third seat's capture progress, and plays on", () => {
+    let s = createGame(seatsMap(3))
+    const capturer = place(s, "INF", 0, 11, 0) // on seat 1's HQ
+    const helper = place(s, "INF", 0, 10, 0) // on seat 1's Factory
+    const rival = place(s, "INF", 2, 11, 1) // on seat 1's City
+    const defender = place(s, "INF", 1, 8, 8)
+    for (const [col, row] of [[11, 0], [10, 0], [11, 1]]) prop(s, col, row).capture = 10
+    const { state, events } = apply(s, order(capturer, [[11, 0]], { a: "capture" }))
+    expect(events).toEqual([
+      { e: "captured", at: t(11, 0), seat: 0 },
+      { e: "eliminated", seat: 1, reason: "hq", capturer: 0 },
+    ])
+    s = state
+    expect(s.winner).toBeNull()
+    expect(findUnit(s, defender.id)).toBeUndefined()
+    expect(prop(s, 11, 0)).toMatchObject({ type: "city", owner: 0, capture: 20 })
+    expect(prop(s, 10, 0)).toMatchObject({ owner: 0, capture: 20 }) // the capturer's own Infantry stands on it
+    expect(prop(s, 11, 1)).toMatchObject({ owner: 0, capture: 10 }) // seat 2's Infantry keeps its progress
+    expect(validate(s, 0, order(helper, [[10, 0]], { a: "capture" }))).toMatch(/no enemy or neutral property/)
+    s = endTurns(s, 1).state
+    expect([s.activeSeat, s.day]).toEqual([2, 1])
+    const r = apply(s, order(rival, [[11, 1]], { a: "capture" }))
+    expect(r.events).toEqual([{ e: "captured", at: t(11, 1), seat: 2 }])
+    expect(endTurns(r.state, 1).state.activeSeat).toBe(0)
+  })
+
+  it("routs a seat in a four-player match without ending it, making its properties neutral", () => {
+    const s = createGame(seatsMap(4))
+    const tank = place(s, "HTK", 0, 5, 5)
+    place(s, "INF", 1, 5, 6, 10)
+    place(s, "INF", 2, 9, 9)
+    place(s, "INF", 3, 2, 9)
+    const { state, events } = apply(s, order(tank, [[5, 5]], { a: "attack", target: t(5, 6) }), [0, 0])
+    expect(events.map((e) => e.e)).toEqual(["attacked", "destroyed", "eliminated"])
+    expect(state.players.map((p) => p.alive)).toEqual([true, false, true, true])
+    expect(state.properties.filter((p) => p.col >= 10 && p.row <= 1).map((p) => p.owner)).toEqual([null, null, null])
+    expect(endTurns(state, 1).state.activeSeat).toBe(2)
+  })
+
+  it("under fog, gives each of four seats only what it sees, and tells every seat of an elimination", () => {
+    let s = createGame(seatsMap(4), { fog: true })
+    const capturer = place(s, "INF", 0, 11, 0) // on seat 1's HQ, seen by seat 1 only
+    place(s, "INF", 1, 10, 1)
+    place(s, "INF", 2, 10, 10)
+    place(s, "INF", 3, 2, 8)
+    prop(s, 11, 0).capture = 10
+    // Seat 3 sees nothing near seat 1's corner; seat 2 sees nothing either.
+    for (const seat of [2, 3]) expect(playerView(s, seat).units.map((u) => u.owner)).toEqual([seat])
+    const before = s
+    const r = apply(s, order(capturer, [[11, 0]], { a: "capture" }))
+    s = r.state
+    const elimination = { e: "eliminated", seat: 1, reason: "hq", capturer: 0 }
+    expect(eventsFor(before, s, r.events, 0)).toEqual(r.events)
+    expect(eventsFor(before, s, r.events, 1)).toEqual(r.events) // its own HQ was in its sight
+    for (const seat of [2, 3]) {
+      expect(eventsFor(before, s, r.events, seat)).toEqual([elimination])
+      const v = playerView(s, seat)
+      expect(v.units.map((u) => u.owner)).toEqual([seat])
+      expect(v.players.map((p) => p.alive)).toEqual([true, false, true, true])
+      expect(v.players.map((p) => p.funds === null)).toEqual([true, true, seat !== 2, seat !== 3])
+      // The elimination is public, so every seat knows where seat 1's properties went, in sight or not.
+      expect(v.properties.filter((p) => p.col >= 10 && p.row <= 1).map((p) => [p.type, p.owner])).toEqual([
+        ["city", 0],
+        ["factory", 0],
+        ["city", 0],
+      ])
+    }
+    expect(JSON.stringify(s)).not.toContain('"known":[1')
+    // Play passes over seat 1, and seat 2's move far from seat 3 tells seat 3 nothing.
+    s = endTurns(s, 1).state
+    expect(s.activeSeat).toBe(2)
+    const mover = s.units.find((u) => u.owner === 2)!
+    const moved = apply(s, order(mover, [[10, 10], [9, 10]], { a: "wait" }))
+    expect(eventsFor(s, moved.state, moved.events, 3)).toEqual([])
+    expect(eventsFor(s, moved.state, moved.events, 0)).toEqual([])
+    expect(eventsFor(s, moved.state, moved.events, 2)).toEqual(moved.events)
   })
 })
 

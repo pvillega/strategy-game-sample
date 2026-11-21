@@ -1,13 +1,14 @@
 # Strategy game
 
-A browser strategy game in the style of Nintendo's Wars series, on a hex grid. The specs are in [`docs/specs`](docs/specs/README.md); milestones 1 to 3 of [`05-roadmap.md`](docs/specs/05-roadmap.md) are built: the full 18-unit roster with fuel, ammo, supply, transports, and submarines, played hot-seat in one browser tab or online through a Cloudflare Durable Object per match.
+A browser strategy game in the style of Nintendo's Wars series, on a hex grid. The specs are in [`docs/specs`](docs/specs/README.md); milestones 1 to 6 of [`05-roadmap.md`](docs/specs/05-roadmap.md) are built: the full roster with fuel, ammo, supply, transports, submarines, fog of war, drones and doctrines, for two to four players, played hot-seat in one browser tab or online through a Cloudflare Durable Object per match, with a map editor at `/editor` and replays of finished matches at `/r/<matchId>`.
 
 ```sh
 pnpm install
-pnpm dev        # the hot-seat game on maps/coral-strait.json (land, air, sea) or maps/twin-rivers.json (land)
+pnpm dev        # the hot-seat game on the maps in maps/: Coral Strait, Twin Rivers (2 seats), Tri Valley (3), Four Corners (4)
 pnpm --filter @game/server dev   # online matches: builds the client and runs the Worker on http://localhost:8787
 pnpm test       # engine tests, and server tests inside the Workers runtime (Miniflare)
 pnpm typecheck
+pnpm maps --write   # regenerate maps/tri-valley.json and maps/four-corners.json from scripts/generate-maps.ts
 ```
 
 - `packages/engine`: the rules as pure functions over plain data. It loads `docs/specs/data/rules-v1.json`; luck rolls are passed in.

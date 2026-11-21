@@ -71,7 +71,10 @@ main {
 
 #board {
   position: relative;
-  flex: none;
+  /* Wide maps (up to 40 columns) scroll here instead of pushing the side panel off the page. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
 }
 
 canvas {
@@ -142,8 +145,8 @@ canvas {
 }
 
 aside {
-  flex: 1;
-  min-width: 240px;
+  flex: 1 0 300px;
+  min-width: 300px;
   max-width: 340px;
   display: flex;
   flex-direction: column;
@@ -331,4 +334,135 @@ button.secondary:hover:not(:disabled) {
 header > *,
 #funds > span {
   white-space: nowrap;
+}
+
+a {
+  color: #8cc4ff;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.controls button {
+  padding: 4px 10px;
+}
+
+#replay input[type="range"] {
+  width: 100%;
+}
+
+#replay-status {
+  font-variant-numeric: tabular-nums;
+}
+
+#editor .fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 10px;
+  margin: 6px 0;
+}
+
+#editor .fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #9aa4ad;
+  font-size: 12px;
+}
+
+#editor input:not([type]),
+#editor input[type="number"] {
+  font: inherit;
+  color: inherit;
+  background: #1d2125;
+  border: 1px solid #3a424a;
+  border-radius: 4px;
+  padding: 4px 6px;
+  min-width: 0;
+}
+
+#editor .fields select {
+  margin-left: 0;
+}
+
+#editor .file input {
+  display: none;
+}
+
+#editor .file {
+  border: 1px solid #4a525a;
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.palette {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
+  gap: 4px;
+  margin: 6px 0;
+}
+
+.palette button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  font-size: 12px;
+  background: transparent;
+  border-color: #3a424a;
+}
+
+.palette button.on {
+  border-color: #fff;
+  background: #2c3238;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  flex: none;
+}
+
+#ed-errors {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 13px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+#ed-errors li.ok {
+  list-style: none;
+  margin-left: -18px;
+  color: #8fd18f;
+}
+
+#ed-stats table {
+  border-collapse: collapse;
+  font-size: 12px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+#ed-stats td,
+#ed-stats th {
+  padding: 2px 4px;
+  text-align: left;
+  border-bottom: 1px solid #2c3238;
+}
+
+#ed-stats td:first-child {
+  white-space: nowrap;
+}
+
+body.editing aside {
+  max-width: 440px;
+  flex-basis: 440px;
 }

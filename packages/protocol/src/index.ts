@@ -56,7 +56,8 @@ export type GameEvent =
   | { e: "repaired"; unit: UnitId; hp: number; cost: number }
   /** `income` is null when fog hides another seat's income. */
   | { e: "turnStarted"; seat: number; day: number; income: number | null }
-  | { e: "eliminated"; seat: number; reason: EliminationReason }
+  /** Public to every seat, fog or not. `capturer` is the seat that captured the HQ, for reason "hq" only. */
+  | { e: "eliminated"; seat: number; reason: EliminationReason; capturer?: number }
   | { e: "matchOver"; winner: number }
 
 // ---- Online matches (milestone 2): JSON messages over one WebSocket per player per match ----
@@ -100,7 +101,7 @@ export type ServerMessage<View = unknown> =
 
 /** `POST /api/matches` request and response. */
 export interface CreateMatchRequest {
-  /** A built-in map by name, such as "Coral Strait" (the default) or "Twin Rivers". */
+  /** A built-in map by name, such as "Coral Strait" (the default), "Twin Rivers", "Tri Valley", or "Four Corners". */
   map?: string
   type: MatchType
   /** Defaults to 600 for live and 86,400 for by turn; null for no deadline. */
@@ -111,6 +112,29 @@ export interface CreateMatchRequest {
   unitSet?: UnitSet
   /** With the Doctrines unit set only: one doctrine id per seat, in seat order, such as ["conventional", "drone"]. */
   doctrines?: string[]
+}
+
+/** One applied command in a match's log, with the luck rolls and random unit ids the server drew for it. */
+export interface LogEntry {
+  seq: number
+  seat: number
+  command: Command
+  rolls: number[]
+  /** True when the room issued the command itself at a missed deadline. */
+  auto: boolean
+  /** When it was applied, in ms since the epoch on the server clock. */
+  at: number
+}
+
+/**
+ * `GET /api/matches/<id>/replay`: the whole match, only once it is over. Replaying `log` from `start`
+ * with the engine's `apply` gives the full state after every command.
+ */
+export interface ReplayResponse<State = unknown> {
+  /** The full game state when the match was created. */
+  start: State
+  log: LogEntry[]
+  type: MatchType
 }
 
 /** The match setting of docs/specs/06-drones-and-doctrines.md. */

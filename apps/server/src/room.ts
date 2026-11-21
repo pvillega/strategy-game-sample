@@ -6,8 +6,10 @@ import type {
   ClientMessage,
   Command,
   CreateMatchRequest,
+  LogEntry,
   MatchInfo,
   MatchType,
+  ReplayResponse,
   ServerMessage,
   Tile,
 } from "@game/protocol"
@@ -26,9 +28,11 @@ import {
 } from "@game/engine"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
+import triValley from "../../../maps/tri-valley.json"
+import fourCorners from "../../../maps/four-corners.json"
 
 /** The built-in maps a match can be created on; the first is the default. */
-export const MAPS = [coralStrait, twinRivers] as MapFile[]
+export const MAPS = [coralStrait, twinRivers, triValley, fourCorners] as MapFile[]
 
 /** The turn deadlines of docs/specs/02-game-rules.md, in seconds; null is no deadline. */
 export const TURN_SECONDS: (number | null)[] = [180, 600, 86_400, 259_200, null]
@@ -49,15 +53,7 @@ export interface MatchRecord {
   created: number
 }
 
-export interface LogEntry {
-  seq: number
-  seat: number
-  command: Command
-  rolls: number[]
-  /** True when the room issued the command itself at a missed deadline. */
-  auto: boolean
-  at: number
-}
+export type { LogEntry }
 
 export interface StoredMatch {
   match: MatchRecord
@@ -72,6 +68,8 @@ export interface RoomStorage {
   /** In one transaction: the match record when it changed (else null), the new snapshot with its seq, and the log entry. */
   commit(match: MatchRecord | null, state: GameState, entry: LogEntry): void
   log(): LogEntry[]
+  /** The state the match was created with; null for matches created before milestone 6, which did not store it. */
+  start(): GameState | null
 }
 
 export interface Connection {
@@ -189,6 +187,25 @@ export class Room {
       }
     }
     return { seq: m.seq, commandsPerTurn: turns }
+  }
+
+  /**
+   * The start state and the full command log, once the match is over. Never while it runs: the log holds
+   * every seat's orders and positions, which fog of war (and, without fog, a submerged Submarine) hides.
+   */
+  replay(): ReplayResponse<GameState> {
+    const m = this.load()
+    if (!m) throw new RoomError("No such match")
+    if (m.match.status === "running") throw new RoomError("The replay is available once the match is over")
+    return { start: this.host.storage.start() ?? this.rebuiltStart(m.state), log: this.host.storage.log(), type: m.match.type }
+  }
+
+  /** Matches created before the start state was stored began from their map and settings, which createGame repeats exactly. */
+  private rebuiltStart(state: GameState): GameState {
+    const map = MAPS.find((m) => m.name === state.mapName)
+    if (!map) throw new RoomError("The replay of this match is not available")
+    const { fog, unitSet, doctrines } = state.settings
+    return createGame(map, { fog: fog ?? false, ...(unitSet === undefined ? {} : { unitSet, doctrines }) })
   }
 
   private async hello(conn: Connection, token: unknown, _lastSeq: unknown) {

@@ -856,6 +856,7 @@ function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, 
       events.push({ e: "captured", at: { col: property.col, row: property.row }, seat: unit.owner })
       if (property.type === "hq" && previous !== null) {
         becomeCity(s, property)
+        property.known?.fill(unit.owner)
         eliminate(s, previous, "hq", unit.owner, events)
       }
     }
@@ -883,6 +884,12 @@ function becomeCity(s: GameState, property: Property) {
   s.tiles[property.row * s.width + property.col] = "city"
 }
 
+/**
+ * Removes the seat's units and hands its properties to the capturer of its HQ, or makes them neutral.
+ * A third seat's unit capturing one of those properties keeps its progress; the capturer's own unit on
+ * one has nothing left to capture. An elimination is public, so under fog every seat learns where the
+ * eliminated seat's properties went.
+ */
 function eliminate(s: GameState, seat: number, reason: EliminationReason, capturer: number | null, events: GameEvent[]) {
   s.players[seat].alive = false
   for (const unit of s.units.filter((u) => u.owner === seat)) removeUnit(s, unit)
@@ -890,9 +897,10 @@ function eliminate(s: GameState, seat: number, reason: EliminationReason, captur
     if (property.owner !== seat) continue
     if (property.type === "hq") becomeCity(s, property)
     property.owner = capturer
-    if (capturer !== null) property.capture = CAPTURE_POINTS
+    if (capturer !== null && unitAt(s, property)?.owner === capturer) property.capture = CAPTURE_POINTS
+    property.known?.fill(capturer)
   }
-  events.push({ e: "eliminated", seat, reason })
+  events.push(capturer === null ? { e: "eliminated", seat, reason } : { e: "eliminated", seat, reason, capturer })
   const alive = s.players.flatMap((p, i) => (p.alive ? [i] : []))
   if (alive.length === 1 && s.winner === null) {
     s.winner = alive[0]

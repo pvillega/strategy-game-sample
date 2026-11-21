@@ -1,0 +1,267 @@
+{
+  "name": "Tri Valley",
+  "width": 22,
+  "height": 21,
+  "seats": 3,
+  "tiles": [
+    "sea", "sea", "sea", "sea", "sea", "shoal", "shoal", "shoal", "shoal", "mountain", "shoal", "shoal", "shoal", "shoal", "shoal", "shoal", "sea", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "sea", "shoal", "plains", "plains", "plains", "plains", "plains", "plains", "mountain", "factory", "plains", "city", "shoal", "sea", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "sea", "shoal", "plains", "plains", "mountain", "plains", "plains", "mountain", "plains", "plains", "plains", "hq", "plains", "shoal", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "shoal", "plains", "plains", "mountain", "woods", "plains", "plains", "city", "woods", "plains", "road", "plains", "factory", "shoal", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "mountain", "mountain", "plains", "mountain", "woods", "city", "plains", "plains", "plains", "plains", "road", "city", "plains", "woods", "shoal", "sea", "sea", "sea", "sea",
+    "sea", "sea", "shoal", "plains", "plains", "woods", "plains", "road", "road", "airport", "road", "road", "road", "plains", "plains", "woods", "plains", "shoal", "sea", "sea", "sea", "sea",
+    "sea", "sea", "shoal", "plains", "plains", "plains", "plains", "woods", "city", "plains", "city", "plains", "road", "woods", "plains", "city", "plains", "plains", "mountain", "sea", "sea", "sea",
+    "sea", "shoal", "woods", "woods", "city", "plains", "city", "plains", "plains", "woods", "plains", "road", "plains", "road", "plains", "plains", "plains", "mountain", "shoal", "sea", "sea", "sea",
+    "sea", "shoal", "factory", "plains", "plains", "plains", "road", "plains", "woods", "woods", "plains", "road", "plains", "plains", "city", "plains", "woods", "plains", "plains", "shoal", "sea", "sea",
+    "shoal", "plains", "plains", "city", "plains", "woods", "plains", "plains", "plains", "plains", "road", "plains", "woods", "plains", "woods", "plains", "mountain", "plains", "plains", "shoal", "sea", "sea",
+    "shoal", "city", "hq", "road", "road", "road", "road", "road", "road", "road", "city", "plains", "woods", "plains", "city", "road", "woods", "mountain", "plains", "plains", "shoal", "sea",
+    "shoal", "plains", "plains", "plains", "plains", "road", "plains", "plains", "plains", "plains", "road", "plains", "woods", "plains", "road", "city", "woods", "mountain", "plains", "shoal", "sea", "sea",
+    "sea", "shoal", "factory", "plains", "woods", "plains", "road", "city", "woods", "woods", "plains", "road", "plains", "city", "airport", "plains", "plains", "plains", "plains", "shoal", "sea", "sea",
+    "sea", "shoal", "mountain", "plains", "city", "plains", "airport", "plains", "plains", "woods", "plains", "road", "plains", "road", "plains", "plains", "plains", "plains", "shoal", "sea", "sea", "sea",
+    "sea", "sea", "shoal", "plains", "mountain", "plains", "plains", "road", "city", "plains", "plains", "plains", "road", "road", "plains", "city", "mountain", "plains", "mountain", "sea", "sea", "sea",
+    "sea", "sea", "shoal", "plains", "plains", "plains", "city", "road", "woods", "city", "road", "woods", "road", "plains", "woods", "plains", "plains", "shoal", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "mountain", "plains", "plains", "woods", "woods", "plains", "plains", "plains", "plains", "plains", "road", "plains", "plains", "mountain", "shoal", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "shoal", "plains", "mountain", "mountain", "mountain", "woods", "plains", "city", "plains", "city", "road", "plains", "factory", "shoal", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "sea", "shoal", "plains", "plains", "plains", "plains", "plains", "plains", "woods", "plains", "plains", "hq", "plains", "shoal", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "sea", "shoal", "plains", "plains", "plains", "mountain", "plains", "plains", "woods", "factory", "plains", "city", "shoal", "sea", "sea", "sea", "sea", "sea", "sea",
+    "sea", "sea", "sea", "sea", "sea", "shoal", "shoal", "shoal", "shoal", "mountain", "shoal", "shoal", "shoal", "shoal", "shoal", "shoal", "sea", "sea", "sea", "sea", "sea", "sea"
+  ],
+  "properties": [
+    {
+      "col": 12,
+      "row": 1,
+      "type": "factory",
+      "owner": 1
+    },
+    {
+      "col": 14,
+      "row": 1,
+      "type": "city",
+      "owner": 1
+    },
+    {
+      "col": 14,
+      "row": 2,
+      "type": "hq",
+      "owner": 1
+    },
+    {
+      "col": 10,
+      "row": 3,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 3,
+      "type": "factory",
+      "owner": 1
+    },
+    {
+      "col": 8,
+      "row": 4,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 14,
+      "row": 4,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 9,
+      "row": 5,
+      "type": "airport",
+      "owner": null
+    },
+    {
+      "col": 8,
+      "row": 6,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 10,
+      "row": 6,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 6,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 4,
+      "row": 7,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 6,
+      "row": 7,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 2,
+      "row": 8,
+      "type": "factory",
+      "owner": 0
+    },
+    {
+      "col": 14,
+      "row": 8,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 3,
+      "row": 9,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 1,
+      "row": 10,
+      "type": "city",
+      "owner": 0
+    },
+    {
+      "col": 2,
+      "row": 10,
+      "type": "hq",
+      "owner": 0
+    },
+    {
+      "col": 10,
+      "row": 10,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 14,
+      "row": 10,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 11,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 2,
+      "row": 12,
+      "type": "factory",
+      "owner": 0
+    },
+    {
+      "col": 7,
+      "row": 12,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 13,
+      "row": 12,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 14,
+      "row": 12,
+      "type": "airport",
+      "owner": null
+    },
+    {
+      "col": 4,
+      "row": 13,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 6,
+      "row": 13,
+      "type": "airport",
+      "owner": null
+    },
+    {
+      "col": 8,
+      "row": 14,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 14,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 6,
+      "row": 15,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 9,
+      "row": 15,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 10,
+      "row": 17,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 12,
+      "row": 17,
+      "type": "city",
+      "owner": null
+    },
+    {
+      "col": 15,
+      "row": 17,
+      "type": "factory",
+      "owner": 2
+    },
+    {
+      "col": 14,
+      "row": 18,
+      "type": "hq",
+      "owner": 2
+    },
+    {
+      "col": 12,
+      "row": 19,
+      "type": "factory",
+      "owner": 2
+    },
+    {
+      "col": 14,
+      "row": 19,
+      "type": "city",
+      "owner": 2
+    }
+  ],
+  "units": [
+    {
+      "col": 13,
+      "row": 4,
+      "type": "INF",
+      "owner": 1
+    },
+    {
+      "col": 13,
+      "row": 16,
+      "type": "INF",
+      "owner": 2
+    }
+  ]
+}
