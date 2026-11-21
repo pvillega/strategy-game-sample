@@ -11,6 +11,7 @@
       <div id="turn"></div>
       <div id="funds"></div>
       <label>Map <select id="map-choice"></select></label>
+      <label><input type="checkbox" id="fog-choice" /> Fog of war</label>
       <button id="new-match">New match</button>
       <div id="clock" hidden></div>
       <div id="presence" hidden></div>
@@ -45,6 +46,7 @@
                 <option value="none">None</option>
               </select>
             </label>
+            <label><input type="checkbox" name="fog" /> Fog of war</label>
             <button>Create match</button>
           </form>
           <div id="links"></div>
@@ -57,6 +59,7 @@
       </aside>
     </main>
     <div id="game-over" hidden></div>
+    <div id="handover" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

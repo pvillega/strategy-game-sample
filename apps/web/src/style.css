@@ -201,7 +201,21 @@ dd {
   background: rgb(0 0 0 / 60%);
 }
 
-#game-over > div {
+#handover {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0b0d10;
+  z-index: 10;
+}
+
+.fog {
+  color: #9fb3c8;
+}
+
+#game-over > div,
+#handover > div {
   background: #121518;
   border: 1px solid #3a424a;
   border-radius: 8px;
@@ -209,7 +223,8 @@ dd {
   text-align: center;
 }
 
-#game-over h1 {
+#game-over h1,
+#handover h1 {
   margin: 0 0 8px;
 }
 

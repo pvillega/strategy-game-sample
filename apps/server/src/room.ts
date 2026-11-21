@@ -6,13 +6,23 @@ import type {
   ClientMessage,
   Command,
   CreateMatchRequest,
-  GameEvent,
   MatchInfo,
   MatchType,
   ServerMessage,
   Tile,
 } from "@game/protocol"
-import { apply, createGame, findUnit, luckRollsNeeded, unitVisible, validate, type GameState, type MapFile } from "@game/engine"
+import {
+  MAX_UNIT_ID,
+  apply,
+  createGame,
+  eventsFor,
+  idRollsNeeded,
+  luckRollsNeeded,
+  playerView,
+  validate,
+  type GameState,
+  type MapFile,
+} from "@game/engine"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
 
@@ -106,7 +116,8 @@ export class Room {
     if (!TURN_SECONDS.includes(turnSeconds)) throw new RoomError(`turnSeconds must be one of ${TURN_SECONDS.join(", ")}`)
     const map = request.map === undefined ? MAPS[0] : MAPS.find((m) => m.name === request.map)
     if (!map) throw new RoomError(`map must be one of ${MAPS.map((m) => m.name).join(", ")}`)
-    const state = createGame(map)
+    if (request.fog !== undefined && typeof request.fog !== "boolean") throw new RoomError("fog must be true or false")
+    const state = createGame(map, { fog: request.fog ?? false })
     const tokens = state.players.map(() => randomToken())
     const now = this.host.now()
     const match: MatchRecord = {
@@ -157,10 +168,11 @@ export class Room {
     this.applyCommand(seat, command, true, misses)
   }
 
-  /** Commands per completed turn, from the log. */
+  /** Commands per completed turn, from the log; under fog only once the match is over, since it counts each seat's orders. */
   stats(): { seq: number; commandsPerTurn: number[] } {
     const m = this.load()
     if (!m) throw new RoomError("No such match")
+    if (m.state.settings.fog && m.match.status === "running") throw new RoomError("Stats of a fog of war match are hidden until it is over")
     const turns: number[] = []
     let count = 0
     for (const entry of this.host.storage.log()) {
@@ -181,7 +193,7 @@ export class Room {
     if (seat < 0) return this.fail(conn, "This seat link is not valid", true)
     conn.bind(seat)
     // The view is complete, so a reconnecting client gets a fresh one instead of the events it missed.
-    this.send(conn, { t: "welcome", seat, seq: m.seq, view: viewFor(m.state, seat), match: this.info(m) })
+    this.send(conn, { t: "welcome", seat, seq: this.seqFor(m), view: playerView(m.state, seat), match: this.info(m) })
     this.sendPresence()
   }
 
@@ -207,7 +219,11 @@ export class Room {
 
   private applyCommand(seat: number, command: Command, auto: boolean, misses: number[]) {
     const m = this.load()!
-    const rolls = Array.from({ length: luckRollsNeeded(command) }, rollLuck)
+    // Luck rolls, then random ids for units built under fog; the log keeps both, so replays match.
+    const rolls = [
+      ...Array.from({ length: luckRollsNeeded(command) }, rollLuck),
+      ...Array.from({ length: idRollsNeeded(m.state, command) }, randomUnitId),
+    ]
     const { state, events } = apply(m.state, command, rolls)
     const now = this.host.now()
     const match: MatchRecord = { ...m.match, misses }
@@ -227,8 +243,18 @@ export class Room {
     const info = this.info(this.current)
     for (const conn of this.host.connections()) {
       const s = conn.seat()
-      if (s !== null) this.send(conn, { t: "events", seq, events: eventsFor(m.state, state, events, s), view: viewFor(state, s), match: info })
+      if (s === null) continue
+      const seen = eventsFor(m.state, state, events, s)
+      const view = playerView(state, s)
+      // Under fog another seat's command that a seat saw nothing of sends it nothing, so it cannot count them.
+      if (state.settings.fog && s !== seat && seen.length === 0 && JSON.stringify(view) === JSON.stringify(playerView(m.state, s))) continue
+      this.send(conn, { t: "events", seq: this.seqFor(this.current), events: seen, view, match: info })
     }
+  }
+
+  /** The seq clients see: null under fog, where it would count the other seats' orders. */
+  private seqFor(m: StoredMatch): number | null {
+    return m.state.settings.fog ? null : m.seq
   }
 
   private info(m: StoredMatch): MatchInfo {
@@ -257,36 +283,6 @@ export class Room {
     this.send(conn, { t: "error", reason })
     if (close) conn.close(4000, reason)
   }
-}
-
-// Without fog of war (milestone 4) a seat sees everything except other seats' submerged Submarines
-// that none of its units is next to. Cargo rides inside its transport's `cargo`, not in `units`.
-function viewFor(state: GameState, seat: number): GameState {
-  return { ...state, units: state.units.filter((u) => unitVisible(state, seat, u)) }
-}
-
-/**
- * The events a seat may see. A unit still on the map after the command counts as seen when it is
- * visible then; a unit that is gone (destroyed, or loaded as cargo) when it was visible before. An event
- * is dropped when it names a unit the seat does not see, and unit lists keep only the seen units.
- */
-function eventsFor(before: GameState, after: GameState, events: GameEvent[], seat: number): GameEvent[] {
-  const seen = (id: number) => {
-    const now = findUnit(after, id)
-    if (now) return unitVisible(after, seat, now)
-    const then = findUnit(before, id)
-    return !then || unitVisible(before, seat, then)
-  }
-  const out: GameEvent[] = []
-  for (const e of events) {
-    const ids = ["unit", "attacker", "defender", "into", "from"].flatMap((k) => (k in e ? [(e as Record<string, unknown>)[k] as number] : []))
-    if (!ids.every(seen)) continue
-    if (e.e === "supplied" || e.e === "resupplied") {
-      const units = e.units.filter(seen)
-      if (units.length > 0 || e.e === "supplied") out.push({ ...e, units })
-    } else out.push(e)
-  }
-  return out
 }
 
 const isInt = (v: unknown): v is number => Number.isInteger(v)
@@ -323,6 +319,11 @@ function rollLuck(): number {
   do crypto.getRandomValues(byte)
   while (byte[0] >= 250)
   return byte[0] % 10
+}
+
+/** A random unit id from 1 to MAX_UNIT_ID, for a unit built under fog. */
+function randomUnitId(): number {
+  return (crypto.getRandomValues(new Uint32Array(1))[0] % MAX_UNIT_ID) + 1
 }
 
 function randomToken(): string {

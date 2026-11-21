@@ -4,9 +4,12 @@
 // - Online (milestone 2), at `/m/<matchId>#<seatToken>`: commands go to the server's MatchRoom, which
 //   validates them, rolls luck, and sends back events and the new view; this file renders from those.
 // In both, the engine owns every rule; here it only lists move ranges, targets, and damage previews.
+// `state` is always what the viewing seat may see: the server's view online, and in hot-seat the
+// engine's view of the full game for the active seat. Under fog, hot-seat hides the map between turns.
 import type { Action, ClientMessage, Command, CreateMatchResponse, GameEvent, MatchInfo, ServerMessage, Tile } from "@game/protocol"
 import {
   ENABLED_UNITS,
+  MAX_UNIT_ID,
   apply,
   attackTargets,
   canEndOn,
@@ -14,12 +17,15 @@ import {
   createGame,
   damagePreview,
   distance,
+  eventsFor,
   findUnit,
   inBounds,
   neighbours,
+  idRollsNeeded,
   luckRollsNeeded,
   pathTo,
   pixelToTile,
+  playerView,
   propertyAt,
   reachable,
   rules,
@@ -27,10 +33,12 @@ import {
   shownHp,
   terrainAt,
   tileToPixel,
+  tileVisible,
   unitAt,
   unitType,
   unitVisible,
   validate,
+  vision,
   type GameState,
   type MapFile,
   type Reach,
@@ -69,7 +77,13 @@ type Mode =
 
 type Drop = { unit: number; to: Tile }
 
-let state: GameState = createGame(MAPS[0])
+/** Hot-seat only: the whole game, which `state` shows through the active seat's eyes. */
+let full: GameState = createGame(MAPS[0])
+let state: GameState = full
+/** Hot-seat under fog: each seat's own log lines, as the server would send them online. */
+let seatLogs: string[][] = []
+/** Hot-seat under fog: the map is hidden until the player whose turn it is clicks to show it. */
+let handover = false
 let mode: Mode = { k: "idle" }
 let hover: Tile | null = null
 
@@ -83,6 +97,8 @@ const logList = $("#log")
 const endTurnButton = $<HTMLButtonElement>("#end-turn")
 const mapChoice = $<HTMLSelectElement>("#map-choice")
 const resignButton = $<HTMLButtonElement>("#resign")
+const fogChoice = $<HTMLInputElement>("#fog-choice")
+const handoverPanel = $("#handover")
 
 // ---- Geometry ----
 
@@ -315,6 +331,11 @@ function draw() {
   sizeCanvas()
   ctx.clearRect(0, 0, cssWidth, cssHeight)
   for (const t of allTiles()) drawTerrain(t)
+  if (state.settings.fog) {
+    // Fogged tiles: outside the viewer's vision, or Woods and Reef none of its units is next to.
+    const sight = vision(state, viewer())
+    for (const t of allTiles()) if (!tileVisible(state, sight, t)) fillHex(t, "rgb(10 14 22 / 58%)")
+  }
 
   if (mode.k === "selected" || mode.k === "inspect") {
     const { unit, reach } = mode
@@ -374,12 +395,14 @@ function renderHeader() {
   const seat = state.activeSeat
   const mine = online?.seat === seat
   const whose = mine ? "Your turn" : `${SEAT_NAMES[seat]}'s turn`
-  $("#turn").innerHTML = state.winner === null ? `${dot(seat)}Day ${state.day} · ${whose}` : `${dot(state.winner)}${SEAT_NAMES[state.winner]} wins`
+  const fog = state.settings.fog ? ` · <span class="fog" title="Fog of war: you see only what your units and properties see">Fog</span>` : ""
+  $("#turn").innerHTML = state.winner === null ? `${dot(seat)}Day ${state.day} · ${whose}${fog}` : `${dot(state.winner)}${SEAT_NAMES[state.winner]} wins`
   $("#funds").innerHTML = state.players
     .map((p, i) => {
       const you = online?.seat === i ? " (you)" : ""
       const misses = online?.match?.misses[i] ? ` · missed ${online.match.misses[i]}` : ""
-      return `<span style="opacity:${p.alive ? 1 : 0.4}">${dot(i)}${SEAT_NAMES[i]}${you}: ${money(p.funds)}${misses}</span>`
+      const funds = p.funds === null ? `<span title="Hidden by fog of war">?</span>` : money(p.funds)
+      return `<span style="opacity:${p.alive ? 1 : 0.4}">${dot(i)}${SEAT_NAMES[i]}${you}: ${funds}${misses}</span>`
     })
     .join("")
   endTurnButton.disabled = !canAct()
@@ -527,6 +550,11 @@ function addLog(text: string) {
 
 // ---- Commands ----
 
+/** A random unit id for a build under fog. */
+function randomUnitId(): number {
+  return (crypto.getRandomValues(new Uint32Array(1))[0] % MAX_UNIT_ID) + 1
+}
+
 /** A luck roll from 0 to 9, each equally likely. */
 function rollLuck(): number {
   const byte = new Uint8Array(1)
@@ -536,8 +564,11 @@ function rollLuck(): number {
 }
 
 function describe(e: GameEvent, before: GameState): string | null {
-  const unit = (id: number) => findUnit(state, id) ?? findUnit(before, id)!
-  const name = (id: number) => `${SEAT_NAMES[unit(id).owner]} ${rules.units[unit(id).type].name}`
+  const unit = (id: number) => findUnit(state, id) ?? findUnit(before, id)
+  const name = (id: number | null) => {
+    const u = id === null ? undefined : unit(id)
+    return u ? `${SEAT_NAMES[u.owner]} ${rules.units[u.type].name}` : "An unseen unit"
+  }
   switch (e.e) {
     case "moved":
       return null
@@ -545,8 +576,10 @@ function describe(e: GameEvent, before: GameState): string | null {
       return `${name(e.attacker)} ${e.counter ? "counterattacks" : "attacks"} ${name(e.defender)}: ${e.damage} damage, ${e.hp} HP left`
     case "destroyed":
       return `${name(e.unit)} ${e.reason === "fuel" ? "ran out of fuel and crashed" : e.reason === "transport" ? "lost with its transport" : "destroyed"}`
+    case "ambushed":
+      return `${name(e.unit)} is ambushed by a hidden ${name(e.by)}`
     case "loaded":
-      return `${name(e.unit)} boards the ${rules.units[unit(e.into).type].name}`
+      return `${name(e.unit)} boards the ${unit(e.into) ? rules.units[unit(e.into)!.type].name : "transport"}`
     case "unloaded":
       return `${name(e.unit)} unloaded at (${e.to.col},${e.to.row})`
     case "supplied":
@@ -561,12 +594,14 @@ function describe(e: GameEvent, before: GameState): string | null {
       return `${SEAT_NAMES[e.seat]} captures the ${propertyAt(before, e.at)!.type.toUpperCase()} at (${e.at.col},${e.at.row})`
     case "joined":
       return `${name(e.unit)} joins up: ${e.hp} HP${e.refund ? `, ${money(e.refund)} refunded` : ""}`
+    case "buildBlocked":
+      return `Build at (${e.at.col},${e.at.row}) blocked by a hidden unit`
     case "built":
       return `${name(e.unit)} built for ${money(e.cost)}`
     case "repaired":
       return `${name(e.unit)} repaired to ${e.hp} HP for ${money(e.cost)}`
     case "turnStarted":
-      return `Day ${e.day}: ${SEAT_NAMES[e.seat]}'s turn, income ${money(e.income)}`
+      return `Day ${e.day}: ${SEAT_NAMES[e.seat]}'s turn${e.income === null ? "" : `, income ${money(e.income)}`}`
     case "eliminated":
       return `${SEAT_NAMES[e.seat]} is eliminated: ${e.reason === "hq" ? "HQ captured" : e.reason === "resign" ? "resigned or forfeited" : "no units left"}`
     case "matchOver":
@@ -587,19 +622,81 @@ function run(command: Command) {
     render()
     return
   }
-  const rolls = Array.from({ length: luckRollsNeeded(command) }, rollLuck)
-  const before = state
-  const result = apply(state, command, rolls)
-  state = result.state
+  const rolls = [
+    ...Array.from({ length: luckRollsNeeded(command) }, rollLuck),
+    ...Array.from({ length: idRollsNeeded(full, command) }, randomUnitId),
+  ]
+  const before = full
+  let result: ReturnType<typeof apply>
+  try {
+    result = apply(full, command, rolls)
+  } catch (e) {
+    // The menus come from the seat's view, so this should not happen; if it does, refuse as online play does.
+    addLog(`Not allowed: ${(e as Error).message}`)
+    back()
+    return
+  }
+  full = result.state
+  state = playerView(full, full.activeSeat)
   mode = { k: "idle" }
   hideMenu()
-  for (const e of result.events) {
-    const text = describe(e, before)
-    if (text) addLog(text)
-    if (e.e === "turnStarted") showBanner(`Day ${e.day} · ${SEAT_NAMES[e.seat]}'s turn`, SEAT_COLORS[e.seat])
+  if (full.settings.fog) {
+    // Each seat keeps the log it would get online; the next player sees only theirs.
+    full.players.forEach((_, seat) => {
+      for (const e of eventsFor(before, full, result.events, seat)) {
+        const text = describeFor(e, before, seat)
+        if (text) seatLogs[seat].push(text)
+      }
+    })
+    if (full.activeSeat !== before.activeSeat && full.winner === null) {
+      handover = true
+      showHandover()
+    } else showLog(full.activeSeat)
+  } else {
+    for (const e of result.events) {
+      const text = describe(e, before)
+      if (text) addLog(text)
+    }
   }
-  if (state.winner !== null) showGameOver(result.events)
+  for (const e of result.events) {
+    if (e.e === "turnStarted" && !handover) showBanner(`Day ${e.day} · ${SEAT_NAMES[e.seat]}'s turn`, SEAT_COLORS[e.seat])
+  }
+  if (full.winner !== null) {
+    state = full
+    showGameOver(result.events)
+  }
   render()
+}
+
+/** Describes an event as `seat` would read it, naming units from that seat's views before and after. */
+function describeFor(e: GameEvent, before: GameState, seat: number): string | null {
+  const shown = state
+  state = playerView(full, seat)
+  try {
+    return describe(e, playerView(before, seat))
+  } finally {
+    state = shown
+  }
+}
+
+function showLog(seat: number) {
+  logList.replaceChildren()
+  for (const text of seatLogs[seat]) addLog(text)
+}
+
+/** Hot-seat under fog: covers the map until the next player is at the screen. */
+function showHandover() {
+  const seat = full.activeSeat
+  handoverPanel.innerHTML = `<div><h1 style="color:${SEAT_COLORS[seat]}">${SEAT_NAMES[seat]}'s turn</h1><p>Day ${full.day}. Pass the screen to ${SEAT_NAMES[seat]}; the other side is hidden.</p><button>Show ${SEAT_NAMES[seat]}'s map</button></div>`
+  handoverPanel.hidden = false
+  logList.replaceChildren()
+  handoverPanel.querySelector("button")!.addEventListener("click", () => {
+    handover = false
+    handoverPanel.hidden = true
+    showLog(seat)
+    showBanner(`Day ${full.day} · ${SEAT_NAMES[seat]}'s turn`, SEAT_COLORS[seat])
+    render()
+  })
 }
 
 function order(unit: Unit, path: Tile[], action: Action) {
@@ -794,11 +891,16 @@ function showGameOver(events: GameEvent[]) {
 }
 
 function newMatch() {
-  state = createGame(MAPS[Number(mapChoice.value)])
+  full = createGame(MAPS[Number(mapChoice.value)], { fog: fogChoice.checked })
+  state = playerView(full, full.activeSeat)
+  seatLogs = full.players.map(() => [])
+  handover = false
+  handoverPanel.hidden = true
   sizeCanvas()
   mode = { k: "idle" }
   logList.replaceChildren()
-  addLog(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(state.players[0].funds)}`)
+  addLog(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(full.players[0].funds!)}`)
+  seatLogs[0].push(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(full.players[0].funds!)}`)
   showBanner(`Day 1 · ${SEAT_NAMES[0]}'s turn`, SEAT_COLORS[0])
   render()
 }
@@ -840,6 +942,7 @@ function startOnline(matchId: string) {
   $("#board").hidden = true
   resignButton.hidden = false
   mapChoice.parentElement!.hidden = true
+  fogChoice.parentElement!.hidden = true
   $("#new-match").hidden = true
   if (!token) {
     online.error = "Open this match with its seat link."
@@ -888,7 +991,7 @@ function receive(msg: ServerMessage<GameState>) {
     case "welcome": {
       const first = o.seat === null
       o.seat = msg.seat
-      o.seq = msg.seq
+      o.seq = msg.seq ?? -1
       o.retries = 0
       setMatch(msg.match)
       state = msg.view
@@ -902,7 +1005,7 @@ function receive(msg: ServerMessage<GameState>) {
     }
     case "events": {
       const before = state
-      o.seq = msg.seq
+      o.seq = msg.seq ?? -1
       o.waiting = false
       setMatch(msg.match)
       state = msg.view
@@ -950,7 +1053,7 @@ function setUpCreateForm() {
     const turnSeconds = data.get("turnSeconds") === "none" ? null : Number(data.get("turnSeconds"))
     links.textContent = "Creating…"
     try {
-      const res = await fetch("/api/matches", { method: "POST", body: JSON.stringify({ map: data.get("map"), type: data.get("type"), turnSeconds }) })
+      const res = await fetch("/api/matches", { method: "POST", body: JSON.stringify({ map: data.get("map"), type: data.get("type"), turnSeconds, fog: data.get("fog") === "on" }) })
       if (!res.ok) throw new Error(`the server answered ${res.status}`)
       const { matchId, tokens } = (await res.json()) as CreateMatchResponse
       links.replaceChildren()
@@ -976,6 +1079,7 @@ if (matchPath) {
 } else {
   for (const [i, map] of MAPS.entries()) mapChoice.add(new Option(map.name, String(i)))
   mapChoice.addEventListener("change", newMatch)
+  fogChoice.addEventListener("change", newMatch)
   $("#new-match").addEventListener("click", newMatch)
   setUpCreateForm()
   newMatch()

@@ -42,12 +42,13 @@ Done means: all 18 units are buildable and every row of the damage table is reac
 
 ## Milestone 4: fog of war
 
-- [ ] Vision in the engine, including Woods, Reefs, Mountains
-- [ ] Per-seat views and per-seat event filtering in the room
-- [ ] Ambush on hidden units
-- [ ] Hidden funds and counts
+- [x] Vision in the engine, including Woods, Reefs, Mountains
+- [x] Per-seat views and per-seat event filtering in the room
+- [x] Ambush on hidden units
+- [x] Hidden funds and counts
+- [x] Fog as a match setting (hot-seat and online), fogged tiles drawn darker, and a handover screen between hot-seat turns
 
-Done means: a test client that logs every message it receives never sees an enemy unit outside its vision across a recorded match.
+Done means: a test client that logs every message it receives never sees an enemy unit outside its vision across a recorded match. `apps/server/test/fog.test.ts` plays a scripted 30-turn fog match in Miniflare, with a reconnect after hibernation, and checks every message against the full state replayed from the room's log.
 
 ## Milestone 5: drones and doctrines
 

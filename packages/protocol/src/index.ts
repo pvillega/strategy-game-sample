@@ -1,6 +1,6 @@
 // Commands and events shared by the engine, the browser, and (from milestone 2) the server.
-// See docs/specs/04-multiplayer-architecture.md. Milestones 1 and 3 cover the full roster without fog;
-// delete arrives with a later milestone.
+// See docs/specs/04-multiplayer-architecture.md. Milestones 1 and 3 cover the full roster, milestone 4
+// fog of war; delete arrives with a later milestone.
 
 /** A hex tile in the row-shifted layout of docs/specs/02-game-rules.md. */
 export type Tile = { col: number; row: number }
@@ -30,9 +30,14 @@ export type Action =
 
 export type EliminationReason = "hq" | "rout" | "resign"
 
+/** Each seat receives only the events it may see, filtered by the engine's `eventsFor`. */
 export type GameEvent =
+  /** Under fog, another seat's move lists only the tiles of the path where the receiver saw the unit. */
   | { e: "moved"; unit: UnitId; path: Tile[] }
-  | { e: "attacked"; attacker: UnitId; defender: UnitId; damage: number; hp: number; counter: boolean }
+  /** Under fog: the unit's path ran into a hidden enemy unit `by`; it stopped before it and lost its action. */
+  | { e: "ambushed"; unit: UnitId; by: UnitId }
+  /** `attacker` is null when fog hides it from the receiver, such as an indirect unit firing from out of sight. */
+  | { e: "attacked"; attacker: UnitId | null; defender: UnitId; damage: number; hp: number; counter: boolean }
   /** `reason` is absent for combat; "fuel" when an air or sea unit ran out of fuel; "transport" for cargo lost with its transport. */
   | { e: "destroyed"; unit: UnitId; reason?: "fuel" | "transport" }
   | { e: "captureProgress"; at: Tile; points: number }
@@ -46,8 +51,11 @@ export type GameEvent =
   | { e: "resupplied"; units: UnitId[] }
   | { e: "submerged"; unit: UnitId; submerged: boolean }
   | { e: "built"; unit: UnitId; type: UnitTypeId; at: Tile; cost: number }
+  /** A build onto a property holding a unit the builder could not see; nothing was built or spent. */
+  | { e: "buildBlocked"; at: Tile }
   | { e: "repaired"; unit: UnitId; hp: number; cost: number }
-  | { e: "turnStarted"; seat: number; day: number; income: number }
+  /** `income` is null when fog hides another seat's income. */
+  | { e: "turnStarted"; seat: number; day: number; income: number | null }
   | { e: "eliminated"; seat: number; reason: EliminationReason }
   | { e: "matchOver"; winner: number }
 
@@ -74,11 +82,17 @@ export interface MatchInfo {
   now: number
 }
 
-/** `View` is the engine's `GameState` as the receiving seat may see it. */
+/**
+ * `View` is the engine's `GameState` as the receiving seat may see it. `seq` counts applied commands;
+ * it is null under fog, where it would tell how many orders the other seats gave.
+ */
 export type ServerMessage<View = unknown> =
-  | { t: "welcome"; seat: number; seq: number; view: View; match: MatchInfo }
-  /** The seat's share of one applied command's events, and the view after it. */
-  | { t: "events"; seq: number; events: GameEvent[]; view: View; match: MatchInfo }
+  | { t: "welcome"; seat: number; seq: number | null; view: View; match: MatchInfo }
+  /**
+   * The seat's share of one applied command's events, and the view after it. Under fog a seat is sent
+   * nothing for another seat's command it saw nothing of: no events and an unchanged view.
+   */
+  | { t: "events"; seq: number | null; events: GameEvent[]; view: View; match: MatchInfo }
   | { t: "rejected"; id: number; reason: string }
   | { t: "presence"; connected: boolean[] }
   /** The connection cannot continue, such as an unknown match or seat token. */
@@ -91,6 +105,8 @@ export interface CreateMatchRequest {
   type: MatchType
   /** Defaults to 600 for live and 86,400 for by turn; null for no deadline. */
   turnSeconds?: number | null
+  /** Fog of war; off by default. */
+  fog?: boolean
 }
 
 export interface CreateMatchResponse {

@@ -178,8 +178,10 @@ When fog is on, each player sees a tile's unit only if the tile is visible to th
 - A ground or sea unit on Woods or Reef is visible only to a player with a unit adjacent to it. Air units are never hidden this way.
 - A submerged Submarine follows its own rule above.
 - Terrain and the last known owner of each property are always shown. Ownership changes outside vision are not revealed until the property is seen.
-- **Ambush.** If a move path enters a tile holding an enemy unit the mover could not see, the unit stops on the last tile before it and is exhausted with no action.
-- Under fog, other players' funds, income, and unit counts are hidden.
+- **Ambush.** If a move path enters a tile holding an enemy unit the mover could not see, the unit stops on the last tile before it and is exhausted with no action. That tile is always empty: a friendly unit on it would be adjacent to the enemy and so would see it.
+- Under fog, other players' funds, income, and unit counts are hidden, and so is the cargo of their transports. Units built under fog get random ids, so a seen unit's id does not tell how many units have been built, and units are listed by id, so their order does not tell which was built first.
+
+**Decision:** the server judges every order and build against what its player sees, so a refusal never reveals a hidden unit: under fog any unit out of sight, and with or without fog a submerged Submarine. Attack targets are judged on what the player sees before the move, so a unit cannot move next to a hidden unit and attack it in the same order. A path into a hidden unit is accepted and ends in an ambush, which therefore also applies to submerged Submarines with fog off. A build onto a property holding a hidden unit builds nothing and costs nothing, and only the builder and that unit's owner are told. An Unload drop onto a tile that turns out to hold a hidden enemy is skipped and that unit stays aboard. Another player's move is shown only on the tiles where it was seen, an attack by an unseen unit on a seen one is reported without naming the attacker, and capture progress is shown only on properties in vision.
 
 With fog off, everything except submerged Submarines is visible to everyone.
 

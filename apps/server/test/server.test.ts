@@ -1,77 +1,9 @@
 // Runs the Worker and MatchRoom in the Workers runtime (Miniflare), talking to it over real WebSockets.
-import { env, exports } from "cloudflare:workers"
+import { exports } from "cloudflare:workers"
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { describe, expect, it } from "vitest"
-import type { Command, CreateMatchResponse, ServerMessage } from "@game/protocol"
-import type { GameState } from "@game/engine"
-
-type Msg = ServerMessage<GameState>
-
-/** Creates a match, on Twin Rivers unless `body` names another map. */
-async function createMatch(body: object = { type: "live" }): Promise<CreateMatchResponse> {
-  const res = await exports.default.fetch("https://game/api/matches", { method: "POST", body: JSON.stringify({ map: "Twin Rivers", ...body }) })
-  expect(res.status).toBe(201)
-  return res.json()
-}
-
-const stub = (matchId: string) => env.MATCH_ROOM.get(env.MATCH_ROOM.idFromString(matchId))
-
-/** Edits the stored game state, then evicts the room so it reloads the edit. */
-async function editState(matchId: string, edit: (s: GameState) => void) {
-  await runInDurableObject(stub(matchId), (_, state) => {
-    const s = JSON.parse(state.storage.sql.exec("SELECT state FROM snapshot").one().state as string) as GameState
-    edit(s)
-    state.storage.sql.exec("UPDATE snapshot SET state = ?", JSON.stringify(s))
-  })
-  await evictDurableObject(stub(matchId))
-}
-
-/** A client socket with a queue of received messages. */
-async function connect(matchId: string) {
-  const res = await exports.default.fetch(`https://game/api/matches/${matchId}/ws`, { headers: { Upgrade: "websocket" } })
-  const ws = res.webSocket!
-  ws.accept()
-  const queue: Msg[] = []
-  const waiters: (() => void)[] = []
-  let closed = false
-  ws.addEventListener("message", (e: MessageEvent) => {
-    queue.push(JSON.parse(e.data as string))
-    waiters.shift()?.()
-  })
-  ws.addEventListener("close", () => {
-    closed = true
-    waiters.splice(0).forEach((w) => w())
-  })
-  const client = {
-    ws,
-    get closed() {
-      return closed
-    },
-    send(msg: object) {
-      ws.send(JSON.stringify(msg))
-    },
-    /** The next message of type `t`, skipping others. */
-    async next<T extends Msg["t"]>(t: T): Promise<Extract<Msg, { t: T }>> {
-      for (;;) {
-        const i = queue.findIndex((m) => m.t === t)
-        if (i >= 0) return queue.splice(i, 1)[0] as Extract<Msg, { t: T }>
-        if (closed) throw new Error(`closed while waiting for ${t}`)
-        await new Promise<void>((resolve) => waiters.push(resolve))
-      }
-    },
-    command(id: number, command: Command) {
-      ws.send(JSON.stringify({ t: "command", id, command }))
-    },
-  }
-  return client
-}
-
-async function seat(matchId: string, token: string, lastSeq = -1) {
-  const c = await connect(matchId)
-  c.send({ t: "hello", token, lastSeq })
-  const welcome = await c.next("welcome")
-  return { c, welcome }
-}
+import type { Command, CreateMatchResponse } from "@game/protocol"
+import { connect, createMatch, editState, seat, stub } from "./helpers"
 
 describe("matches", () => {
   it("creates a match with one secret token per seat, defaulting the deadline by match type", async () => {

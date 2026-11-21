@@ -8,15 +8,19 @@ import {
   combatDamage,
   createGame,
   distance,
+  eventsFor,
   findUnit,
+  idRollsNeeded,
   neighbours,
   pixelToTile,
+  playerView,
   rules,
   tileToPixel,
   unitCount,
   unitVisible,
   validate,
   validateMap,
+  vision,
   type GameState,
   type MapFile,
   type Unit,
@@ -38,7 +42,7 @@ function testMap(overrides: Partial<MapFile> = {}): MapFile {
 }
 
 function place(s: GameState, type: string, owner: number, col: number, row: number, hp = 100): Unit {
-  const unit: Unit = { id: s.nextUnitId++, type, owner, col, row, hp, fuel: rules.units[type].fuel, ammo: rules.units[type].ammo, ready: true }
+  const unit: Unit = { id: s.nextUnitId!++, type, owner, col, row, hp, fuel: rules.units[type].fuel, ammo: rules.units[type].ammo, ready: true }
   if (rules.units[type].cargo) unit.cargo = []
   s.units.push(unit)
   s.players[owner].hadUnit = true
@@ -498,6 +502,238 @@ describe("submarines", () => {
     view().submerged = true
     s = endTurns(s, 1).state
     expect(findUnit(s, sub.id)!.fuel).toBe(55)
+  })
+})
+
+describe("fog of war", () => {
+  const fogGame = () => createGame(testMap(), { fog: true })
+  const ids = (s: GameState, seat: number) => playerView(s, seat).units.map((u) => u.id)
+
+  it("shows units within vision, except ground and sea units on Woods or Reef seen only from next to them", () => {
+    const s = fogGame()
+    // Seat 0's Infantry at (1,3) has vision 2.
+    setTiles(s, "woods", [[2, 4], [3, 4], [0, 5]])
+    setTiles(s, "reef", [[0, 1]])
+    const inf = place(s, "INF", 0, 1, 3)
+    const near = place(s, "LTK", 1, 3, 3) // distance 2, plains
+    const far = place(s, "LTK", 1, 4, 3) // distance 3
+    const woodsNext = place(s, "INF", 1, 2, 4) // distance 1, Woods
+    const woodsFar = place(s, "INF", 1, 3, 4) // distance 2, Woods
+    const heli = place(s, "GUN", 1, 0, 5) // distance 2, Woods, but air
+    const reef = place(s, "CRU", 1, 0, 1) // distance 2, Reef
+    expect(ids(s, 0).sort((a, b) => a - b)).toEqual([inf.id, near.id, woodsNext.id, heli.id])
+    expect(ids(s, 0)).not.toContain(far.id)
+    expect(ids(s, 0)).not.toContain(woodsFar.id)
+    expect(ids(s, 0)).not.toContain(reef.id)
+    // On a Mountain the Infantry sees 3 further, which reaches the far tank but still not into the Woods.
+    setTiles(s, "mountain", [[1, 3]])
+    expect(ids(s, 0)).toContain(far.id)
+    expect(ids(s, 0)).not.toContain(woodsFar.id)
+    // Only foot units get the Mountain bonus: a Light Tank there sees its own 3; a Scout's 5 still does not see into Woods.
+    expect(unitVisible(s, 0, far, vision({ ...s, units: [{ ...inf, type: "LTK" }] }, 0))).toBe(true)
+    expect(unitVisible(s, 0, woodsFar, vision({ ...s, units: [{ ...inf, type: "SCT" }] }, 0))).toBe(false)
+    expect(unitVisible(s, 0, near, vision({ ...s, units: [{ ...inf, type: "HTK" }] }, 0))).toBe(false) // HTK sees 1, no bonus
+
+    // Fog off: everything except submerged Submarines.
+    const clear = { ...s, settings: { ...s.settings, fog: false } }
+    expect(playerView(clear, 0).units).toHaveLength(s.units.length)
+  })
+
+  it("reveals an owned property's own tile, but not the tiles around it", () => {
+    const s = fogGame()
+    const onFactory = place(s, "INF", 0, 5, 7) // on seat 1's Factory
+    const beside = place(s, "INF", 0, 6, 7) // next to it
+    expect(ids(s, 1)).toContain(onFactory.id)
+    expect(ids(s, 1)).not.toContain(beside.id)
+  })
+
+  it("hides other seats' funds, the unit counter, and their transports' cargo", () => {
+    const s = fogGame()
+    const heli = place(s, "THL", 1, 2, 3)
+    carry(s, heli, "INF")
+    const own = place(s, "THL", 0, 1, 2)
+    carry(s, own, "INF")
+    const view = playerView(s, 0)
+    expect(view.players.map((p) => p.funds)).toEqual([2000, null])
+    expect(view.players.map((p) => p.hadUnit)).toEqual([true, null])
+    expect(view.nextUnitId).toBeNull()
+    expect(view.units.find((u) => u.id === heli.id)!.cargo).toEqual([])
+    expect(view.units.find((u) => u.id === own.id)!.cargo).toHaveLength(1)
+    expect(JSON.stringify(view)).not.toContain('"known"')
+  })
+
+  it("ambushes a move into a hidden unit: the unit stops before it, exhausted, and loses its action", () => {
+    const s = fogGame()
+    setTiles(s, "woods", [[3, 1]])
+    const tank = place(s, "LTK", 0, 1, 1)
+    const hidden = place(s, "INF", 1, 3, 1) // distance 2 in Woods: hidden from the tank
+    expect(unitVisible(s, 0, hidden)).toBe(false)
+    const path: [number, number][] = [[1, 1], [2, 1], [3, 1], [4, 1]]
+    expect(validate(s, 0, order(tank, path, { a: "wait" }))).toBeNull()
+    const { state, events } = apply(s, order(tank, path, { a: "wait" }))
+    expect(events).toEqual([
+      { e: "moved", unit: tank.id, path: [t(1, 1), t(2, 1)] },
+      { e: "ambushed", unit: tank.id, by: hidden.id },
+    ])
+    expect(findUnit(state, tank.id)).toMatchObject({ col: 2, row: 1, ready: false, fuel: 69 })
+    // Now next to it, the tank sees the ambusher.
+    expect(ids(state, 0)).toContain(hidden.id)
+
+    // Once the enemy is in sight, the same path is refused instead.
+    const s3 = structuredClone(s)
+    s3.units.find((u) => u.id === hidden.id)!.col = 2 // now adjacent and visible: a plain refusal
+    expect(validate(s3, 0, order(tank, path, { a: "wait" }))).toBe("The path is blocked by an enemy unit")
+  })
+
+  it("judges orders on the seat's view, so refusals reveal nothing hidden", () => {
+    const s = fogGame()
+    setTiles(s, "woods", [[3, 1]])
+    const art = place(s, "ART", 0, 1, 1)
+    place(s, "INF", 0, 2, 2) // spotter: next to (3,2), distance 2 from (3,1)
+    place(s, "INF", 1, 3, 1) // distance 2 from the Artillery: in range, but hidden in Woods
+    const shown = place(s, "INF", 1, 3, 2) // distance 2, plains, next to the spotter
+    expect(attackTargets(playerView(s, 0), art, art, false).map((u) => u.id)).toEqual([shown.id])
+    const empty = validate(s, 0, order(art, [[1, 1]], { a: "attack", target: t(4, 4) }))
+    expect(empty).not.toBeNull()
+    expect(validate(s, 0, order(art, [[1, 1]], { a: "attack", target: t(3, 1) }))).toBe(empty)
+    expect(validate(s, 0, order(art, [[1, 1]], { a: "attack", target: t(3, 2) }))).toBeNull()
+    // A visible enemy still blocks a path.
+    expect(validate(s, 0, order(art, [[1, 1], [2, 1], [3, 2]], { a: "wait" }))).toBe("The path is blocked by an enemy unit")
+  })
+
+  it("gives units built under fog the caller's random ids, keeping creation order hidden in the state", () => {
+    const build = (fog: boolean, ids: number[]) => {
+      let s = createGame(testMap(), { fog, startingFunds: 50000 })
+      for (const [i, to] of ([[1, 0], [3, 0], [1, 1], [2, 1]] as [number, number][]).entries()) {
+        const c: Command = { c: "build", at: t(2, 0), type: "INF" }
+        expect(idRollsNeeded(s, c)).toBe(fog ? 1 : 0)
+        s = apply(s, c, fog ? [ids[i]] : []).state
+        s = endTurns(s, 2).state
+        s = apply(s, order(s.units.at(-1)!, [[2, 0], to], { a: "wait" })).state
+      }
+      return s
+    }
+    expect(build(false, []).units.map((u) => u.id)).toEqual([1, 2, 3, 4])
+    // A roll that is already in use moves on to the next free id.
+    const s = build(true, [900, 17, 900, 5])
+    expect(s.units.map((u) => u.id)).toEqual([900, 17, 901, 5])
+    expect(s.units.map((u) => u.serial)).toEqual([1, 2, 3, 4])
+    expect(JSON.stringify(playerView(s, 0))).not.toContain('"serial"')
+    expect(JSON.stringify(playerView(s, 1))).not.toContain('"serial"')
+    expect(() => apply(createGame(testMap(), { fog: true }), { c: "build", at: t(2, 0), type: "INF" })).toThrow(/random unit id/)
+
+    // Unload puts the cargo back in creation order, which random ids no longer give.
+    const u = createGame(testMap(), { fog: true })
+    const first = place(u, "INF", 0, 1, 3)
+    const heli = place(u, "THL", 0, 3, 3)
+    const cargo = carry(u, heli, "INF")
+    const last = place(u, "INF", 0, 1, 5)
+    for (const [unit, id, serial] of [[first, 40, 1], [heli, 30, 2], [cargo, 20, 3], [last, 10, 4]] as const) Object.assign(unit, { id, serial })
+    const { state } = apply(u, order(heli, [[3, 3]], { a: "unload", drops: [{ unit: cargo.id, to: t(4, 3) }] }))
+    expect(state.units.map((x) => x.id)).toEqual([40, 30, 20, 10])
+  })
+
+  it("lists another seat's units and start-of-turn repairs by id, not creation order", () => {
+    const s = createGame(testMap(), { fog: true, startingFunds: 10000 })
+    const older = Object.assign(place(s, "INF", 1, 7, 7, 50), { id: 70, serial: 1 }) // on seat 1's HQ
+    const newer = Object.assign(place(s, "INF", 1, 5, 7, 50), { id: 60, serial: 2 }) // on seat 1's Factory
+    place(s, "INF", 0, 6, 7) // seat 0 sees both
+    expect(playerView(s, 0).units.filter((u) => u.owner === 1).map((u) => u.id)).toEqual([newer.id, older.id])
+
+    const { state, events } = endTurns(s, 1)
+    const repairs = (seat: number) => eventsFor(s, state, events, seat).flatMap((e) => (e.e === "repaired" ? [e.unit] : []))
+    expect(repairs(1)).toEqual([older.id, newer.id]) // the owner sees the real order, which decides who is paid for first
+    expect(repairs(0)).toEqual([newer.id, older.id])
+  })
+
+  it("judges builds on the seat's view: a build onto a hidden submerged Submarine is blocked, fog or not", () => {
+    for (const fog of [false, true]) {
+      const s = createGame(coralStrait as MapFile, { fog, startingFunds: 30000 })
+      const port = s.properties.find((p) => p.type === "port" && p.owner === 0)!
+      const sub = Object.assign(place(s, "SUB", 1, port.col, port.row), { submerged: true })
+      expect(unitVisible(s, 0, sub)).toBe(false)
+      const c: Command = { c: "build", at: { col: port.col, row: port.row }, type: "CRU" }
+      expect(validate(s, 0, c)).toBeNull()
+      const funds = s.players[0].funds
+      const { state, events } = apply(s, c, idRollsNeeded(s, c) ? [123] : [])
+      expect(events).toEqual([{ e: "buildBlocked", at: c.at }])
+      expect(state.players[0].funds).toBe(funds)
+      expect(state.units.filter((x) => x.owner === 0)).toHaveLength(s.units.filter((x) => x.owner === 0).length)
+      expect(eventsFor(s, state, events, 0)).toEqual(events)
+      expect(eventsFor(s, state, events, 1)).toEqual(events) // the Submarine's owner learns of it too
+    }
+  })
+
+  it("ambushes a path into a hidden submerged Submarine without fog instead of refusing it", () => {
+    const s = createGame(testMap())
+    setTiles(s, "sea", [[3, 3], [4, 3], [5, 3], [6, 3]])
+    const cruiser = place(s, "CRU", 0, 3, 3)
+    const sub = Object.assign(place(s, "SUB", 1, 5, 3), { submerged: true })
+    const c = order(cruiser, [[3, 3], [4, 3], [5, 3], [6, 3]], { a: "wait" })
+    expect(validate(s, 0, c)).toBeNull()
+    expect(apply(s, c).events).toEqual([
+      { e: "moved", unit: cruiser.id, path: [t(3, 3), t(4, 3)] },
+      { e: "ambushed", unit: cruiser.id, by: sub.id },
+    ])
+    // Its tile reads as empty to an attack, as any empty tile does.
+    expect(validate(s, 0, order(cruiser, [[3, 3]], { a: "attack", target: t(5, 3) }))).toBe(
+      validate(s, 0, order(cruiser, [[3, 3]], { a: "attack", target: t(6, 3) })),
+    )
+  })
+
+  it("keeps a drop onto a hidden unit aboard", () => {
+    const s = fogGame()
+    setTiles(s, "woods", [[3, 3]])
+    const heli = place(s, "THL", 0, 2, 2)
+    const cargo = carry(s, heli, "INF")
+    place(s, "INF", 1, 3, 3) // next to (3,2), where the heli ends, but hidden before the move
+    const path: [number, number][] = [[2, 2], [3, 2]]
+    const action: Action = { a: "unload", drops: [{ unit: cargo.id, to: t(3, 3) }] }
+    expect(validate(s, 0, order(heli, path, action))).toBeNull()
+    const { state, events } = apply(s, order(heli, path, action))
+    expect(events).toEqual([{ e: "moved", unit: heli.id, path: [t(2, 2), t(3, 2)] }])
+    expect(findUnit(state, heli.id)!.cargo!.map((c) => c.id)).toEqual([cargo.id])
+  })
+
+  it("shows the last known owner of properties outside vision and hides captures and income there", () => {
+    let s = fogGame()
+    const scout = place(s, "INF", 0, 0, 2)
+    const capturer = place(s, "INF", 1, 4, 4) // on the neutral City, distance 5 from seat 0's Infantry
+    s.activeSeat = 1
+    const before = s
+    let r = apply(s, order(capturer, [[4, 4]], { a: "capture" }))
+    s = r.state
+    expect(eventsFor(before, s, r.events, 1)).toEqual([{ e: "captureProgress", at: t(4, 4), points: 10 }])
+    expect(eventsFor(before, s, r.events, 0)).toEqual([])
+    const city = (st: GameState, seat: number) => playerView(st, seat).properties.find((p) => p.col === 4 && p.row === 4)!
+    expect(city(s, 0)).toEqual({ col: 4, row: 4, type: "city", owner: null, capture: 20 })
+    // Seat 0's turn: its income is hidden from seat 1.
+    let ended = endTurns(s, 1)
+    expect(eventsFor(s, ended.state, ended.events, 1)).toContainEqual({ e: "turnStarted", seat: 0, day: 2, income: null })
+    expect(eventsFor(s, ended.state, ended.events, 0)).toContainEqual({ e: "turnStarted", seat: 0, day: 2, income: 2000 })
+    s = endTurns(ended.state, 1).state
+    const mid = s
+    r = apply(s, order(capturer, [[4, 4]], { a: "capture" }))
+    s = r.state
+    expect(eventsFor(mid, s, r.events, 0)).toEqual([])
+    expect(city(s, 1).owner).toBe(1)
+    expect(city(s, 0).owner).toBeNull()
+    // Moving into view reveals the new owner.
+    ended = endTurns(s, 1)
+    s = apply(ended.state, order(scout, [[0, 2], [1, 2], [2, 2], [3, 2]], { a: "wait" })).state
+    expect(city(s, 0).owner).toBe(1)
+  })
+
+  it("shows another seat's move only on the tiles where the unit was seen", () => {
+    const s = fogGame()
+    place(s, "INF", 0, 1, 3) // of the path below it sees only (2,1)
+    const tank = place(s, "LTK", 1, 5, 1)
+    s.activeSeat = 1
+    const path: [number, number][] = [[5, 1], [4, 1], [3, 1], [2, 1], [3, 0]]
+    const { state, events } = apply(s, order(tank, path, { a: "wait" }))
+    expect(eventsFor(s, state, events, 0)).toEqual([{ e: "moved", unit: tank.id, path: [t(2, 1)] }])
+    expect(eventsFor(s, state, events, 1)).toEqual(events)
+    expect(ids(state, 0)).not.toContain(tank.id)
   })
 })
 

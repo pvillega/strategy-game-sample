@@ -54,6 +54,13 @@ export const SUB_HUNTERS = ["CRU", "SUB"]
 /** Classes that pay daily fuel upkeep and are destroyed at 0 fuel. */
 export const UPKEEP_CLASSES: UnitClass[] = ["heli", "plane", "ship"]
 
+/** Under fog, ground and sea units on these terrains are seen only by a player with a unit next to them. */
+export const HIDING_TERRAIN = ["woods", "reef"]
+/** Classes that terrain never hides. */
+export const AIR_CLASSES: UnitClass[] = ["heli", "plane"]
+/** Extra vision for a foot unit standing on a Mountain. */
+export const MOUNTAIN_VISION_BONUS = 3
+
 export const PROPERTY_TYPES: PropertyType[] = ["hq", "city", "factory", "airport", "port"]
 
 /** Unit classes each property repairs and resupplies. */

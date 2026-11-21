@@ -60,8 +60,8 @@ Server to client:
 
 ```ts
 type ServerMessage =
-  | { t: "welcome"; seat: number; seq: number; view: PlayerView; match: MatchInfo }
-  | { t: "events"; seq: number; events: GameEvent[]; view: PlayerView; match: MatchInfo }
+  | { t: "welcome"; seat: number; seq: number | null; view: PlayerView; match: MatchInfo }
+  | { t: "events"; seq: number | null; events: GameEvent[]; view: PlayerView; match: MatchInfo }
   | { t: "rejected"; id: number; reason: string }
   | { t: "presence"; connected: boolean[] }
   | { t: "error"; reason: string } // e.g. unknown match or seat token; the socket is closed
@@ -75,12 +75,12 @@ type MatchInfo = {
 }
 ```
 
-The types live in `packages/protocol`. `POST /api/matches` takes `{ map?, type, turnSeconds? }`, where `map` names a built-in map (Coral Strait by default), and returns `{ matchId, tokens }`; `GET /api/matches/<id>/stats` returns `seq` and the commands per completed turn from the log.
+The types live in `packages/protocol`. `POST /api/matches` takes `{ map?, type, turnSeconds?, fog? }`, where `map` names a built-in map (Coral Strait by default), and returns `{ matchId, tokens }`; `GET /api/matches/<id>/stats` returns `seq` and the commands per completed turn from the log; for a fog match it refuses (400) until the match is over, since it counts each seat's orders.
 
-- `seq` counts applied commands. A client that reconnects sends its `lastSeq`; the server replies with a fresh `welcome` containing the current view. Resending missed events is unnecessary because the view is complete.
-- `events` describes what the receiving player may see of a command's result: unit moved along these tiles, unit took this damage, property changed owner, turn passed. The room computes one filtered event list per seat.
+- `seq` counts applied commands; under fog it is `null`, because it would tell a seat how many orders the others gave. Under fog a seat is also sent nothing for another seat's command it saw nothing of (no events and an unchanged view). A client that reconnects sends its `lastSeq`; the server replies with a fresh `welcome` containing the current view. Resending missed events is unnecessary because the view is complete.
+- `events` describes what the receiving player may see of a command's result: unit moved along these tiles, unit took this damage, property changed owner, turn passed. The room computes one filtered event list per seat with the engine's `eventsFor(before, after, events, seat)`.
 - **Decision (milestone 2):** `events` also carries the seat's view after the command. The client takes its state from the view and uses the events for the log, banners, and later animation, so it never re-runs rules to stay in step and cannot drift from the server. Without fog the view is the full state minus other seats' submerged Submarines that none of the seat's units is next to, and events naming a unit the seat cannot see are dropped. The view is about 5 KB on Twin Rivers and 32 KB on a 40×40 map with 190 units. If that becomes too much traffic, the client can apply events and the view can be dropped from `events`.
-- A `PlayerView` is the state with hidden enemy units and hidden funds removed.
+- A `PlayerView` is the state with hidden enemy units and hidden funds removed, computed by the engine's `playerView(state, seat)`. **Milestone 4:** under fog the view also leaves out units outside the seat's vision (`vision(state, seat)`), the cargo of other seats' transports, and each property's per-seat memory; other seats' `funds` and the state's `nextUnitId` are `null`, units carry no `serial`, and a property outside vision shows its last known owner and no capture progress. Under fog an event's `moved.path` keeps only the tiles where the receiver saw the unit, `attacked.attacker` is `null` when the attacker was unseen, `turnStarted.income` is `null` for other seats, the new `ambushed { unit, by }` event reports an ambush, and `buildBlocked { at }` a build onto a hidden unit. The engine's `validate` judges orders and builds against `playerView`, fog or not. Hot-seat uses the same two functions, so it shows each player exactly what an online seat would see. Under fog, a built unit's id is random: the room draws it from the cryptographic source (`idRollsNeeded` in the engine) and logs it with the command's rolls, so replays match, and the engine keeps creation order in each unit's `serial`, which views leave out. Fog views list units by id, and events list units (`supplied`, `resupplied`) and order runs of other seats' start-of-turn `repaired` and fuel `destroyed` events by id, so no order reveals which unit was built first.
 - Chat, spectators, and draw offers are not in v1.
 
 ## Live and by-turn matches
