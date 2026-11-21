@@ -151,6 +151,39 @@ describe("maps", () => {
     expect(STARTER_MAPS.map((m) => m.seats)).toEqual([2, 2, 3, 4])
   })
 
+  it.each(STARTER_MAPS)("joins $name roads to mainland properties and both banks of each bridge", (map) => {
+    const key = (t: Tile) => t.row * map.width + t.col
+    const adjacent = (t: Tile) => neighbours(t).filter((n) => n.col >= 0 && n.row >= 0 && n.col < map.width && n.row < map.height)
+    const road = (t: Tile) => ["road", "bridge", "hq", "city", "factory", "airport", "port"].includes(map.tiles[key(t)])
+    const seen = new Set<number>()
+    const open: Tile[] = [map.properties.find((p) => p.type === "hq" && p.owner === 0)!]
+    while (open.length) {
+      const t = open.pop()!
+      if (seen.has(key(t))) continue
+      seen.add(key(t))
+      open.push(...adjacent(t).filter((n) => road(n) && !seen.has(key(n))))
+    }
+    const disconnected: Tile[] = []
+    for (let row = 0; row < map.height; row++) for (let col = 0; col < map.width; col++) {
+      const t = { col, row }
+      if (!road(t)) continue
+      if (!seen.has(key(t))) disconnected.push(t)
+      const terrain = map.tiles[key(t)]
+      if (terrain === "road" || terrain === "bridge") {
+        // A road may end at a property, but not as an isolated tile or a stub in a field.
+        expect(adjacent(t).filter(road).length, `${terrain} at ${col},${row}`).toBeGreaterThanOrEqual(2)
+      }
+      if (terrain === "bridge") {
+        // These maps' rivers run east-west; a crossing needs an approach on each bank.
+        for (const bank of [row - 1, row + 1]) {
+          expect(adjacent(t).some((n) => n.row === bank && road(n)), `bridge at ${col},${row}, bank ${bank}`).toBe(true)
+        }
+      }
+    }
+    // Coral Strait's two island Cities intentionally require sea/air transport, not a road causeway.
+    expect(disconnected).toEqual(map.name === "Coral Strait" ? [t(9, 7), t(10, 8)] : [])
+  })
+
   it("gives every seat of a starter map the same start and distances, and later seats Infantry by turn order", () => {
     for (const map of STARTER_MAPS) {
       const stats = mapStats(map).map((s) => s!)

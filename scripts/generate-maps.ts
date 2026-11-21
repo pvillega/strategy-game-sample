@@ -138,14 +138,23 @@ const out: MapFile[] = []
     const C = toCube(centre)
     if (b.region(t) && dist([c[0] - C[0], c[1] - C[1], c[2] - C[2]]) === R) b.terrain(t, "shoal")
   }
-  // Seat 0 sits west of the centre. Roads: HQ to the centre, and a ring road linking the sectors.
-  for (const t of b.line(at(-8, 0), at(0, 0))) b.terrain(t, "road")
-  for (const t of b.line(at(-5, 0), at(-5, 5))) b.terrain(t, "road")
-  for (const t of b.line(at(-5, 5), at(0, 5))) b.terrain(t, "road")
   // Mountain ridges along the sector borders split the centre into lanes; woods give cover.
   for (const t of [at(0, -6), at(0, -7), at(1, -8), at(-1, -6), at(0, -2), at(1, -3)]) b.terrain(t, "mountain")
   for (const t of [at(-9, 3), at(-8, 4), at(-10, 6), at(-3, -6), at(-4, -6)]) b.terrain(t, "mountain")
   for (const t of [at(-6, -3), at(-5, -3), at(-3, 2), at(-2, 2), at(-2, 3), at(-7, 2), at(-4, -1), at(-1, -4), at(-2, -5), at(-6, 6), at(-7, 6)]) b.terrain(t, "woods")
+  // Paint roads after cover so woods cannot break the ring. Seat 0 sits west of the centre.
+  for (const t of b.line(at(-8, 0), at(0, 0))) b.terrain(t, "road")
+  for (const t of b.line(at(-5, 0), at(-5, 5))) b.terrain(t, "road")
+  for (const t of b.line(at(-5, 5), at(0, 5))) b.terrain(t, "road")
+  // Base access and an Airport branch through the southern City.
+  for (const t of b.line(at(-8, 0), at(-7, -2))) b.terrain(t, "road")
+  for (const t of b.line(at(-8, 0), at(-9, 2))) b.terrain(t, "road")
+  for (const t of b.line(at(-9, 2), at(-7, 3))) b.terrain(t, "road")
+  for (const t of b.line(at(-7, 3), at(-5, 3))) b.terrain(t, "road")
+  // Northern Cities lead from the ring to the contested border City.
+  for (const t of b.line(at(-5, 0), at(-4, -3))) b.terrain(t, "road")
+  for (const t of b.line(at(-4, -3), at(-2, -3))) b.terrain(t, "road")
+  for (const t of b.line(at(-2, -3), at(0, -4))) b.terrain(t, "road")
   // Seat 0's base: HQ, two Factories, one City.
   b.prop(at(-8, 0), "hq", 0)
   b.prop(at(-7, -2), "factory", 0)
@@ -189,18 +198,23 @@ const out: MapFile[] = []
     const edge = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dc, dr]) => !b.region(T(col + dc, row + dr)))
     if (edge) b.terrain(t, "shoal")
   }
+  // Terrain cover first; roads cut continuous corridors through it.
+  for (const t of [T(7, 1), T(8, 1), T(2, 6), T(2, 7), T(7, 6), T(8, 6), T(10, 5), T(6, 4), T(11, 2)]) b.terrain(t, "woods")
+  for (const t of [T(12, 1), T(12, 2), T(12, 6), T(11, 7), T(1, 4), T(9, 7)]) b.terrain(t, "mountain")
   // Roads: each HQ to the centre and to both neighbours.
   for (const t of b.line(T(4, 3), T(12, 9))) b.terrain(t, "road")
   for (const t of b.line(T(4, 3), T(12, 3))) b.terrain(t, "road")
   for (const t of b.line(T(4, 3), T(4, 9))) b.terrain(t, "road")
+  // Join the rear base, riverside Cities, and Airport to the main roads and the inner bridge.
+  for (const t of b.line(T(2, 3), T(4, 3))) b.terrain(t, "road")
+  for (const t of b.line(T(5, 5), T(6, 7))) b.terrain(t, "road")
+  for (const t of b.line(T(2, 8), T(4, 8))) b.terrain(t, "road")
+  for (const t of b.line(T(9, 6), T(9, 9))) b.terrain(t, "road")
   // A river between the top and bottom halves, crossed by bridges on the roads.
   for (let col = 1; col < width - 1; col++) if (b.region(T(col, 9))) b.terrain(T(col, 9), "river")
   b.terrain(T(4, 9), "bridge")
   b.terrain(T(12, 9), "bridge")
   b.terrain(T(9, 9), "bridge")
-  // Terrain cover.
-  for (const t of [T(7, 1), T(8, 1), T(2, 6), T(2, 7), T(7, 6), T(8, 6), T(10, 5), T(6, 4), T(11, 2)]) b.terrain(t, "woods")
-  for (const t of [T(12, 1), T(12, 2), T(12, 6), T(11, 7), T(1, 4), T(9, 7)]) b.terrain(t, "mountain")
   // Seat 0's base.
   b.prop(T(4, 3), "hq", 0)
   b.prop(T(3, 2), "factory", 0)
