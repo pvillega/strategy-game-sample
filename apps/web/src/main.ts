@@ -58,7 +58,7 @@ import {
   type Reach,
   type Unit,
 } from "@game/engine"
-import { drawUnitIcon, loadIcons } from "./icons"
+import { drawUnitIcon, loadIcons, orderIcon, unitIcon, type OrderIcon } from "./icons"
 import coralStrait from "../../../maps/coral-strait.json"
 import twinRivers from "../../../maps/twin-rivers.json"
 import triValley from "../../../maps/tri-valley.json"
@@ -89,12 +89,26 @@ type Mode =
   | { k: "idle" }
   /** Showing the move range of a unit that cannot take orders now. */
   | { k: "inspect"; unit: Unit; reach: Map<number, Reach> }
-  | { k: "selected"; unit: Unit; reach: Map<number, Reach> }
-  | { k: "actions"; unit: Unit; path: Tile[] }
+  /** Choosing where to move; `items` are the orders the unit can take without moving. */
+  | { k: "selected"; unit: Unit; reach: Map<number, Reach>; items: MenuItem[] }
+  /** Choosing an order at the end of `path`, or the cargo to unload there. */
+  | { k: "actions"; unit: Unit; path: Tile[]; prompt: string; items: MenuItem[] }
   | { k: "target"; unit: Unit; path: Tile[]; targets: Unit[] }
   /** Choosing where to drop `cargo`; `drops` are the drops already chosen for this Unload. */
   | { k: "drop"; unit: Unit; path: Tile[]; drops: Drop[]; cargo: Unit; tiles: Tile[] }
-  | { k: "build"; at: Tile }
+  | { k: "build"; at: Tile; items: MenuItem[] }
+
+interface MenuItem {
+  label: string
+  detail?: string
+  /** One line for the Orders panel on what the choice does. */
+  hint?: string
+  icon: OrderIcon
+  /** A unit type whose icon stands in for `icon`: the unit to build or to drop. */
+  unit?: string
+  disabled?: boolean
+  run: () => void
+}
 
 type Drop = { unit: number; to: Tile }
 
@@ -109,6 +123,8 @@ let seatLogs: string[][] = []
 /** Hot-seat under fog: the map is hidden until the player whose turn it is clicks to show it. */
 let handover = false
 let mode: Mode = { k: "idle" }
+/** Whether the choices of `mode` also show in the menu on the map: yes when the player opened them on the map (a destination click or a right-click), no when they came from the Orders panel. */
+let menuOnMap = false
 let hover: Tile | null = null
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!
@@ -503,11 +519,117 @@ function renderClock() {
   clock.title = `The turn ends by itself when the time runs out. Two missed deadlines in a row forfeit the match.${myMisses ? ` You have missed ${myMisses}.` : ""}`
 }
 
+/** A unit's icon, name, HP, and stats, for the panels. */
+function unitCard(unit: Unit): string {
+  const type = unitType(unit)
+  const cargo = cargoOf(unit)
+  const hp = shownHp(unit.hp)
+  const status = unit.owner !== state.activeSeat ? "Waiting" : unit.ready ? "Ready" : "Done"
+  return `<div class="unit-card">
+      ${unitIcon(unit.type, unit.owner, 2)}
+      <div>
+        <div class="unit-name">${dot(unit.owner)}${type.name}</div>
+        <div class="hp"><span class="hp-bar ${hp > 6 ? "" : hp > 3 ? "hurt" : "critical"}"><span style="width:${unit.hp}%"></span></span>${hp} HP <small>${unit.hp} / 100</small></div>
+        <div class="status">${status}</div>
+      </div>
+    </div>
+    <dl class="stats">
+      <dt>Move</dt><dd>${type.move} (${type.moveType})</dd>
+      <dt>Range</dt><dd>${type.range ? (type.range[0] === type.range[1] ? type.range[0] : type.range.join("–")) : "unarmed"}</dd>
+      <dt>Vision</dt><dd>${type.vision}</dd>
+      <dt>Ammo</dt><dd>${!type.range ? "–" : type.oneWay ? "itself" : unit.ammo === null ? "∞" : `${unit.ammo} / ${type.ammo}`}</dd>
+      <dt>Fuel</dt><dd class="wide">${unit.fuel} / ${type.fuel}${type.fuelPerDay ? ` (−${unit.submerged ? type.fuelPerDayHidden : type.fuelPerDay}/day)` : ""}</dd>
+      ${type.cargo ? `<dt>Cargo</dt><dd class="wide">${cargo.length ? cargo.map((c) => `${unitType(c).name} (${shownHp(c.hp)})`).join(", ") : "empty"} · ${cargo.length}/${type.cargo.capacity}</dd>` : ""}
+      ${special(type) ? `<dt>Special</dt><dd class="wide">${special(type)}</dd>` : ""}
+      ${unit.submerged !== undefined ? `<dt>Depth</dt><dd class="wide">${unit.submerged ? "Submerged" : "Surfaced"}</dd>` : ""}
+    </dl>`
+}
+
+/** Why a unit the player clicked takes no orders now. */
+function noOrdersReason(unit: Unit): string {
+  if (replay) return "A replay only shows. The tinted tiles show where it could move."
+  if (state.winner !== null) return "The match is over."
+  if (unit.owner !== viewer()) return "An enemy unit. The tinted tiles show where it can move."
+  if (unit.owner !== state.activeSeat) return "It takes orders on your turn."
+  if (!unit.ready) return "It has already acted this turn."
+  return "Not connected to the match."
+}
+
+const itemIcon = (item: MenuItem) => (item.unit ? unitIcon(item.unit, state.activeSeat) : orderIcon(item.icon))
+
+/** The Orders panel: the selected unit with the orders it can take, or the build list of a selected building. */
+function renderOrders() {
+  const panel = $("#orders")
+  const cancel: MenuItem = { label: "Cancel", icon: "cancel", run: () => (clearSelection(), render()) }
+  const goBack: MenuItem = { label: "Back", icon: "back", run: back }
+  let html: string
+  let prompt = ""
+  let pressed: MenuItem | null = null
+  let items: MenuItem[] = []
+  switch (mode.k) {
+    case "idle":
+      html = `<h2>Orders</h2>`
+      prompt = canAct()
+        ? "Click one of your units to see its orders here. Click one of your empty Factories, Airports, or Ports to build."
+        : "Click a unit to see what it is and where it can move."
+      break
+    case "inspect":
+      html = unitCard(mode.unit)
+      prompt = noOrdersReason(mode.unit)
+      break
+    case "selected":
+      html = unitCard(mode.unit)
+      prompt = "Click a highlighted tile to move there, or pick an order to act from here."
+      pressed = { label: "Move", icon: "move", hint: "Click a highlighted tile", disabled: mode.reach.size < 2, run: () => {} }
+      items = [pressed, ...mode.items, cancel]
+      break
+    case "actions":
+      html = unitCard(mode.unit)
+      prompt = mode.prompt
+      items = [{ label: "Move", icon: "move", hint: mode.path.length > 1 ? "Pick another tile" : "Pick a tile to move to", run: back }, ...mode.items, cancel]
+      break
+    case "target":
+      html = unitCard(mode.unit)
+      prompt = "Click a red tile to attack the unit on it. Point at it first to preview the damage."
+      items = [goBack]
+      break
+    case "drop":
+      html = unitCard(mode.unit)
+      prompt = `Click a blue tile to drop the ${unitType(mode.cargo).name} there.`
+      items = [goBack]
+      break
+    case "build":
+      html = `<h2>${terrainAt(state, mode.at).name} (${mode.at.col},${mode.at.row})</h2>`
+      prompt = `Pick a unit to build. You have ${money(state.players[state.activeSeat].funds!)}.`
+      items = [...mode.items, cancel]
+      break
+  }
+  if (online?.waiting) {
+    prompt = "Sending the order…"
+    items = []
+  }
+  panel.innerHTML = `${html}<p class="prompt">${prompt}</p>`
+  if (items.length === 0) return
+  const list = document.createElement("div")
+  list.className = "orders"
+  for (const item of items) {
+    const button = document.createElement("button")
+    button.innerHTML = `${itemIcon(item)}<span class="order-label">${item.label}${item.hint ? `<small>${item.hint}</small>` : ""}</span><span>${item.detail ?? ""}</span>`
+    button.disabled = item.disabled ?? false
+    if (item === pressed) button.setAttribute("aria-pressed", "true")
+    button.addEventListener("click", () => item.run())
+    list.append(button)
+  }
+  panel.append(list)
+}
+
+/** The Tile panel: the terrain under the pointer, and the unit there unless the Orders panel already shows it. */
 function renderInfo() {
-  const tile = hover ?? (mode.k === "selected" || mode.k === "inspect" ? mode.unit : null)
+  const selected = mode.k === "idle" || mode.k === "build" ? null : mode.unit
+  const tile = hover ?? selected
   const info = $("#info")
   if (!tile) {
-    info.innerHTML = `<h2>Info</h2><p class="hint">Point at a tile to see its terrain and unit.</p>`
+    info.innerHTML = `<h2>Tile</h2><p class="hint">Point at a tile to see its terrain and unit.</p>`
     return
   }
   // An imported map in the editor may hold terrain ids the rules do not know.
@@ -520,22 +642,7 @@ function renderInfo() {
   }
   html += "</dl>"
   const unit = visibleUnitAt(tile)
-  if (unit) {
-    const type = unitType(unit)
-    const cargo = cargoOf(unit)
-    html += `<h2>${dot(unit.owner)}${type.name}</h2><dl>
-      <dt>HP</dt><dd>${shownHp(unit.hp)} (${unit.hp} / 100)</dd>
-      <dt>Move</dt><dd>${type.move} (${type.moveType})</dd>
-      <dt>Range</dt><dd>${type.range ? (type.range[0] === type.range[1] ? type.range[0] : type.range.join("–")) : "unarmed"}</dd>
-      <dt>Vision</dt><dd>${type.vision}</dd>
-      <dt>Ammo</dt><dd>${!type.range ? "–" : type.oneWay ? "itself" : unit.ammo === null ? "∞" : `${unit.ammo} / ${type.ammo}`}</dd>
-      <dt>Fuel</dt><dd>${unit.fuel} / ${type.fuel}${type.fuelPerDay ? ` (−${unit.submerged ? type.fuelPerDayHidden : type.fuelPerDay}/day)` : ""}</dd>
-      ${type.cargo ? `<dt>Cargo</dt><dd>${cargo.length ? cargo.map((c) => `${unitType(c).name} (${shownHp(c.hp)})`).join(", ") : "empty"} · ${cargo.length}/${type.cargo.capacity}</dd>` : ""}
-      ${special(type) ? `<dt>Special</dt><dd>${special(type)}</dd>` : ""}
-      ${unit.submerged !== undefined ? `<dt>Depth</dt><dd>${unit.submerged ? "Submerged" : "Surfaced"}</dd>` : ""}
-      <dt>Status</dt><dd>${unit.owner !== state.activeSeat ? "Waiting" : unit.ready ? "Ready" : "Done"}</dd>
-    </dl>`
-  }
+  if (unit && unit.id !== selected?.id) html += unitCard(unit)
   info.innerHTML = html
 }
 
@@ -573,41 +680,40 @@ function renderTooltip() {
   tooltip.style.top = `${Math.max(0, (y - SIZE) * scale - tooltip.offsetHeight - 4)}px`
 }
 
-function render() {
-  draw()
-  if (!editing) renderHeader()
-  renderInfo()
-  renderTooltip()
-}
-
-interface MenuItem {
-  label: string
-  detail?: string
-  disabled?: boolean
-  run: () => void
-}
-
-function showMenu(at: Tile, items: MenuItem[]) {
+/** The menu on the map: the choices of the Orders panel again, next to the tile they apply to. */
+function renderMenu() {
+  if (!menuOnMap || online?.waiting || (mode.k !== "actions" && mode.k !== "build")) {
+    menu.hidden = true
+    return
+  }
   menu.replaceChildren()
-  for (const item of [...items, { label: "Cancel", run: back }]) {
+  const cancel: MenuItem = { label: "Cancel", icon: "cancel", run: back }
+  for (const item of [...mode.items, cancel]) {
     const button = document.createElement("button")
-    button.innerHTML = `<span>${item.label}</span><span>${item.detail ?? ""}</span>`
+    button.innerHTML = `${itemIcon(item)}<span class="order-label">${item.label}</span><span>${item.detail ?? ""}</span>`
     button.disabled = item.disabled ?? false
     button.addEventListener("click", () => item.run())
     menu.append(button)
   }
   menu.hidden = false
-  const tile = centre(at)
-  const x = tile.x * scale
-  const y = tile.y * scale
+  const at = centre(mode.k === "build" ? mode.at : mode.path[mode.path.length - 1])
+  const x = at.x * scale
+  const y = at.y * scale
   const hex = SIZE * scale
   const left = x + hex + menu.offsetWidth > mapWidth * scale ? x - hex - menu.offsetWidth : x + hex
   menu.style.left = `${Math.max(0, left)}px`
   menu.style.top = `${Math.max(0, Math.min(y - hex, mapHeight * scale - menu.offsetHeight))}px`
 }
 
-function hideMenu() {
-  menu.hidden = true
+function render() {
+  draw()
+  if (!editing) {
+    renderHeader()
+    renderOrders()
+  }
+  renderInfo()
+  renderMenu()
+  renderTooltip()
 }
 
 function showBanner(text: string, color: string) {
@@ -697,7 +803,6 @@ function run(command: Command) {
     online.socket.send(JSON.stringify({ t: "command", id: online.nextId++, command } satisfies ClientMessage))
     // Keep showing the planned move until the server's events or rejection arrive.
     online.waiting = true
-    hideMenu()
     render()
     return
   }
@@ -718,8 +823,7 @@ function run(command: Command) {
   hotLog.push({ seq: hotLog.length + 1, seat: before.activeSeat, command, rolls, auto: false, at: Date.now() })
   full = result.state
   state = playerView(full, full.activeSeat)
-  mode = { k: "idle" }
-  hideMenu()
+  clearSelection()
   if (full.settings.fog) {
     // Each seat keeps the log it would get online; the next player sees only theirs.
     full.players.forEach((_, seat) => {
@@ -790,23 +894,36 @@ function order(unit: Unit, path: Tile[], action: Action) {
 
 // ---- Input ----
 
-function selectAt(t: Tile) {
-  hideMenu()
-  const unit = visibleUnitAt(t)
-  if (unit) {
-    const reach = reachable(state, unit)
-    mode = unit.owner === state.activeSeat && unit.ready && canAct() ? { k: "selected", unit, reach } : { k: "inspect", unit, reach }
-    return
-  }
-  const property = propertyAt(state, t)
-  if (property && property.owner === state.activeSeat && ["factory", "airport", "port"].includes(property.type) && canAct()) {
-    openBuild(t)
-    return
-  }
+function clearSelection() {
   mode = { k: "idle" }
+  menuOnMap = false
 }
 
-function openActions(unit: Unit, path: Tile[]) {
+/** Whether the player can build on a tile now: one of their own production buildings, with no unit on it. */
+function canBuildAt(t: Tile): boolean {
+  const property = propertyAt(state, t)
+  return !!property && property.owner === state.activeSeat && ["factory", "airport", "port"].includes(property.type) && !visibleUnitAt(t) && canAct()
+}
+
+/** Selects a unit: one that can take orders shows its move range and its orders, any other only its move range. */
+function selectUnit(unit: Unit) {
+  const reach = reachable(state, unit)
+  if (unit.owner === state.activeSeat && unit.ready && canAct()) {
+    mode = { k: "selected", unit, reach, items: actionItems(unit, [{ col: unit.col, row: unit.row }]) }
+  } else {
+    mode = { k: "inspect", unit, reach }
+  }
+}
+
+function selectAt(t: Tile) {
+  clearSelection()
+  const unit = visibleUnitAt(t)
+  if (unit) selectUnit(unit)
+  else if (canBuildAt(t)) openBuild(t)
+}
+
+/** The orders `unit` can take at the end of `path`. */
+function actionItems(unit: Unit, path: Tile[]): MenuItem[] {
   const ok = (action: Action) => validate(state, state.activeSeat, { c: "order", unit: unit.id, path, action }) === null
   const end = path[path.length - 1]
   const targets = attackTargets(state, unit, end, path.length > 1).filter((t) =>
@@ -816,23 +933,35 @@ function openActions(unit: Unit, path: Tile[]) {
   if (targets.length > 0) {
     items.push({
       label: "Attack",
+      icon: "attack",
+      hint: "Then click a target in range",
       run: () => {
         mode = { k: "target", unit, path, targets }
-        hideMenu()
         render()
       },
     })
   }
-  if (ok({ a: "capture" })) items.push({ label: "Capture", run: () => order(unit, path, { a: "capture" }) })
-  if (ok({ a: "load" })) items.push({ label: "Load", run: () => order(unit, path, { a: "load" }) })
-  if (ok({ a: "join" })) items.push({ label: "Join", run: () => order(unit, path, { a: "join" }) })
-  if (cargoOf(unit).some((c) => dropTiles(unit, path, [], c).length > 0)) items.push({ label: "Unload", run: () => openUnload(unit, path, []) })
-  if (ok({ a: "supply" })) items.push({ label: "Supply", run: () => order(unit, path, { a: "supply" }) })
-  if (ok({ a: "dive" })) items.push({ label: "Dive", run: () => order(unit, path, { a: "dive" }) })
-  if (ok({ a: "surface" })) items.push({ label: "Surface", run: () => order(unit, path, { a: "surface" }) })
-  if (ok({ a: "wait" })) items.push({ label: "Wait", run: () => order(unit, path, { a: "wait" }) })
-  mode = { k: "actions", unit, path }
-  showMenu(end, items)
+  if (ok({ a: "capture" })) {
+    const points = propertyAt(state, end)!.capture
+    const left = points - shownHp(unit.hp)
+    const hint = left <= 0 ? "Takes this property now" : `Capture points ${points} → ${left}`
+    items.push({ label: "Capture", icon: "capture", hint, run: () => order(unit, path, { a: "capture" }) })
+  }
+  if (ok({ a: "load" })) items.push({ label: "Load", icon: "load", hint: "Board the transport", run: () => order(unit, path, { a: "load" }) })
+  if (ok({ a: "join" })) items.push({ label: "Join", icon: "join", hint: "Merge into the damaged unit", run: () => order(unit, path, { a: "join" }) })
+  if (cargoOf(unit).some((c) => dropTiles(unit, path, [], c).length > 0)) {
+    items.push({ label: "Unload", icon: "unload", hint: "Drop cargo on a tile next to this one", run: () => openUnload(unit, path, []) })
+  }
+  if (ok({ a: "supply" })) items.push({ label: "Supply", icon: "supply", hint: "Refuel and rearm the units next to this one", run: () => order(unit, path, { a: "supply" }) })
+  if (ok({ a: "dive" })) items.push({ label: "Dive", icon: "dive", hint: "Hide under water; burns more fuel", run: () => order(unit, path, { a: "dive" }) })
+  if (ok({ a: "surface" })) items.push({ label: "Surface", icon: "surface", hint: "Come up; burns less fuel", run: () => order(unit, path, { a: "surface" }) })
+  if (ok({ a: "wait" })) items.push({ label: "Wait", icon: "wait", hint: "End this unit's turn", run: () => order(unit, path, { a: "wait" }) })
+  return items
+}
+
+function openActions(unit: Unit, path: Tile[]) {
+  const prompt = path.length > 1 ? "Pick an order for the unit at its new tile." : "Pick an order for the unit."
+  mode = { k: "actions", unit, path, prompt, items: actionItems(unit, path) }
 }
 
 /** Tiles where `cargo` can be dropped, on top of the drops already chosen. */
@@ -852,42 +981,46 @@ function openUnload(unit: Unit, path: Tile[], drops: Drop[]) {
     return {
       label: `Drop ${unitType(cargo).name}`,
       detail: `HP ${shownHp(cargo.hp)}`,
+      icon: "unload",
+      unit: cargo.type,
       disabled: tiles.length === 0,
       run: () => {
         mode = { k: "drop", unit, path, drops, cargo, tiles }
-        hideMenu()
         render()
       },
     }
   })
-  if (drops.length > 0) items.push({ label: "Done", run: () => order(unit, path, { a: "unload", drops }) })
-  mode = { k: "actions", unit, path }
-  showMenu(path[path.length - 1], items)
+  if (drops.length > 0) items.push({ label: "Done", icon: "done", hint: "Unload the cargo placed so far", run: () => order(unit, path, { a: "unload", drops }) })
+  const prompt = drops.length > 0 ? "Pick more cargo to drop, or Done." : "Pick the cargo to drop."
+  mode = { k: "actions", unit, path, prompt, items }
   render()
 }
 
 function openBuild(at: Tile) {
   const seat = state.activeSeat
   const builds = propertyAt(state, at)!.type
-  const items = buildableUnits(state, seat).filter((id) => rules.units[id].builtAt === builds).map((id) => ({
+  const items: MenuItem[] = buildableUnits(state, seat).filter((id) => rules.units[id].builtAt === builds).map((id) => ({
     label: rules.units[id].name,
     detail: money(rules.units[id].cost),
+    icon: "build",
+    unit: id,
     disabled: validate(state, seat, { c: "build", at, type: id }) !== null,
     run: () => run({ c: "build", at, type: id }),
   }))
-  mode = { k: "build", at }
-  showMenu(at, items)
+  mode = { k: "build", at, items }
 }
 
-/** Steps back one stage: target or drop → actions → selected → nothing. */
+/** Steps back one stage: target or drop → orders → selected → nothing. */
 function back() {
-  hideMenu()
   if (mode.k === "target" || mode.k === "drop") {
-    openActions(mode.unit, mode.path)
+    // Back to the list the order was picked from, which was the Orders panel's if the unit had not moved and no menu was open.
+    if (menuOnMap || mode.path.length > 1) openActions(mode.unit, mode.path)
+    else selectUnit(mode.unit)
   } else if (mode.k === "actions") {
-    mode = { k: "selected", unit: mode.unit, reach: reachable(state, mode.unit) }
+    menuOnMap = false
+    selectUnit(mode.unit)
   } else {
-    mode = { k: "idle" }
+    clearSelection()
   }
   render()
 }
@@ -909,8 +1042,13 @@ canvas.addEventListener("click", (ev) => {
       selectAt(t)
       break
     case "selected":
-      if (mode.reach.has(key(t)) && canEndOn(state, mode.unit, t)) openActions(mode.unit, pathTo(state, mode.reach, t)!)
-      else selectAt(t)
+      if (mode.reach.has(key(t)) && canEndOn(state, mode.unit, t)) {
+        const path = pathTo(state, mode.reach, t)!
+        menuOnMap = true
+        openActions(mode.unit, path)
+      } else {
+        selectAt(t)
+      }
       break
     case "actions":
       back()
@@ -959,8 +1097,24 @@ canvas.addEventListener("mouseleave", () => {
   render()
 })
 
+// A right-click opens the menu on the map for one of the player's units that can take orders, or for
+// one of their production buildings; anywhere else, and while that menu is open, it steps back.
 canvas.addEventListener("contextmenu", (ev) => {
   ev.preventDefault()
+  if (editing) return
+  const t = tileFromEvent(ev)
+  const choosing = mode.k === "actions" || mode.k === "target" || mode.k === "drop" || (mode.k === "build" && menuOnMap)
+  if (t && !choosing && !online?.waiting) {
+    selectAt(t)
+    const picked: Mode = mode
+    if (picked.k === "selected") openActions(picked.unit, [{ col: picked.unit.col, row: picked.unit.row }])
+    if (picked.k === "selected" || picked.k === "build") {
+      menuOnMap = true
+      render()
+      return
+    }
+    clearSelection()
+  }
   back()
 })
 
@@ -1051,7 +1205,7 @@ function newMatch() {
   handover = false
   handoverPanel.hidden = true
   sizeCanvas()
-  mode = { k: "idle" }
+  clearSelection()
   logList.replaceChildren()
   addLog(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(full.players[0].funds!)}`)
   seatLogs[0].push(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(full.players[0].funds!)}`)
@@ -1082,9 +1236,9 @@ interface Online {
 
 let online: Online | null = null
 
-/** Whether this tab may give orders now: always in hot-seat; online, only on its own seat's turn. */
+/** Whether this tab may give orders now: always in hot-seat; online, only on its own seat's turn; never in a replay or the editor. */
 function canAct(): boolean {
-  if (state.winner !== null) return false
+  if (state.winner !== null || replay || editing) return false
   if (!online) return true
   return online.seat === state.activeSeat && !online.waiting && online.socket?.readyState === WebSocket.OPEN
 }
@@ -1158,8 +1312,7 @@ function receive(msg: ServerMessage<GameState>) {
       o.retries = 0
       setMatch(msg.match)
       state = msg.view
-      mode = { k: "idle" }
-      hideMenu()
+      clearSelection()
       $("#board").hidden = false
       addLog(first ? `Joined as ${SEAT_NAMES[msg.seat]}` : "Reconnected")
       if (first && state.winner === null) showBanner(`You are ${SEAT_NAMES[msg.seat]}`, SEAT_COLORS[msg.seat])
@@ -1172,8 +1325,7 @@ function receive(msg: ServerMessage<GameState>) {
       o.waiting = false
       setMatch(msg.match)
       state = msg.view
-      mode = { k: "idle" }
-      hideMenu()
+      clearSelection()
       for (const e of msg.events) {
         const text = describe(e, before)
         if (text) addLog(text)
@@ -1304,8 +1456,7 @@ function startReplay(start: GameState, log: LogEntry[], back: (() => void) | nul
     addLog(`The replay stops after command ${states.length - 1}: ${(e as Error).message}`)
   }
   replay = { states, events, log, step: 0, seat: null, timer: null, lines: new Map(), back, savedLog }
-  mode = { k: "idle" }
-  hideMenu()
+  clearSelection()
   handoverPanel.hidden = true
   $("#replay").hidden = false
   $("#replay-close").hidden = !back
@@ -1321,7 +1472,7 @@ function stopReplay() {
   const { back, savedLog } = replay
   replay = null
   $("#replay").hidden = true
-  mode = { k: "idle" }
+  clearSelection()
   logList.replaceChildren(...savedLog)
   back?.()
   render()
@@ -1333,8 +1484,7 @@ function replayGo(step: number) {
   r.step = Math.max(0, Math.min(r.states.length - 1, step))
   const full = r.states[r.step]
   state = r.seat === null ? full : playerView(full, r.seat)
-  mode = { k: "idle" }
-  hideMenu()
+  clearSelection()
   const entry = r.log[r.step - 1]
   const by = entry ? ` · ${SEAT_NAMES[entry.seat]}: ${entry.command.c}${entry.auto ? " (missed deadline)" : ""}` : ""
   $("#replay-status").textContent = `Command ${r.step} of ${r.states.length - 1}${by}`
@@ -1570,7 +1720,7 @@ function startEditor() {
   editing = true
   document.body.classList.add("editing")
   hideHotSeatControls()
-  for (const el of [$("#funds"), endTurnButton, $("#online"), $("#log-column"), $("#side > p.hint")]) el.hidden = true
+  for (const el of [$("#funds"), endTurnButton, $("#online"), $("#orders"), $("#log-column"), $("#side > p.hint")]) el.hidden = true
   const link = $<HTMLAnchorElement>("#editor-link")
   link.hidden = false
   link.textContent = "Back to the game"
