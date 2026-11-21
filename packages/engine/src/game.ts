@@ -326,6 +326,7 @@ export function validate(s: GameState, seat: number, command: Command): string |
   if (seat !== s.activeSeat) return "It is not your turn"
   switch (command.c) {
     case "endTurn":
+    case "resign":
       return null
     case "build":
       return validateBuild(s, seat, command.at, command.type)
@@ -440,6 +441,9 @@ export function apply(state: GameState, command: Command, rolls: number[] = []):
   const events: GameEvent[] = []
   if (command.c === "endTurn") {
     endTurn(s, events)
+  } else if (command.c === "resign") {
+    eliminate(s, s.activeSeat, "resign", null, events)
+    if (s.winner === null) endTurn(s, events)
   } else if (command.c === "build") {
     const type = rules.units[command.type]
     s.players[s.activeSeat].funds -= type.cost

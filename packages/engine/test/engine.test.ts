@@ -268,6 +268,19 @@ describe("turns and orders", () => {
     expect(state.properties.find((p) => p.col === 7 && p.row === 7)).toMatchObject({ type: "city", owner: null })
   })
 
+  it("treats resigning as a rout and only lets the active seat resign", () => {
+    const s = createGame(testMap())
+    place(s, "INF", 0, 1, 1)
+    expect(validate(s, 1, { c: "resign" })).toBe("It is not your turn")
+    const { state, events } = apply(s, { c: "resign" })
+    expect(events).toEqual([
+      { e: "eliminated", seat: 0, reason: "resign" },
+      { e: "matchOver", winner: 1 },
+    ])
+    expect(state.units).toEqual([])
+    expect(state.properties.find((p) => p.col === 0 && p.row === 0)).toMatchObject({ type: "city", owner: null })
+  })
+
   it("repairs on owned properties for 10% of the price per shown HP", () => {
     let s = createGame(testMap())
     s = apply(s, { c: "endTurn" }).state
