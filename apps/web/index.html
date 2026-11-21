@@ -12,6 +12,13 @@
       <div id="funds"></div>
       <label>Map <select id="map-choice"></select></label>
       <label><input type="checkbox" id="fog-choice" /> Fog of war</label>
+      <label>Units
+        <select id="unit-set-choice">
+          <option value="classic">Classic</option>
+          <option value="doctrines">Doctrines</option>
+        </select>
+      </label>
+      <span id="doctrine-choice" class="doctrines" hidden></span>
       <button id="new-match">New match</button>
       <div id="clock" hidden></div>
       <div id="presence" hidden></div>
@@ -47,6 +54,13 @@
               </select>
             </label>
             <label><input type="checkbox" name="fog" /> Fog of war</label>
+            <label>Unit set
+              <select name="unitSet">
+                <option value="classic">Classic</option>
+                <option value="doctrines">Doctrines</option>
+              </select>
+            </label>
+            <div id="create-doctrines" class="doctrines" hidden></div>
             <button>Create match</button>
           </form>
           <div id="links"></div>
@@ -55,7 +69,7 @@
           <h2>Log</h2>
           <ol id="log"></ol>
         </section>
-        <p class="hint">Click a unit to move it. Click your empty Factory, Airport, or Port to build. Move a unit onto your transport to load it. Right-click or Esc to go back.</p>
+        <p class="hint">Click a unit to move it. Click your empty Factory, Airport, or Port to build. Move a unit onto your transport to load it. With the Doctrines unit set, each seat builds only its doctrine's units. Right-click or Esc to go back.</p>
       </aside>
     </main>
     <div id="game-over" hidden></div>

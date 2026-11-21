@@ -82,6 +82,20 @@ When a Naval Drone attacks, damage is worked out as for any attack, using its sh
 - **Capture.** Only units with `canCapture` capture. The Drone Team is a foot unit without it.
 - **Submerged Submarines** can be attacked by Cruisers, Submarines, and Naval Drones. Without this, the Drone doctrine has no unit that can touch one.
 
+### Readings chosen in milestone 5
+
+The rules above left these open; the engine implements them as written here.
+
+- **Jamming range.** "Within 2 hexes" is hex distance from the Jammer to the target's tile, at most 2, so the Jammer's own tile and the 18 around it. Only a Jammer on the map jams; one carried in a Landing Ship does not.
+- **Jammed counterattacks.** A counterattack is an attack, so a jammable defender that fires back (the Bomber Drone) does so at attack 50 when the unit it hits stands within 2 hexes of that unit's owner's Jammer. The damage preview's counter range shows this too, for Jammers the attacker sees.
+- **Damage preview under fog.** The preview counts only the Jammers the attacker sees. A seen Jammer shows the jammed value and a "Jammed" note; a hidden one shows the unjammed value.
+- **One-way and counterattacks.** A Naval Drone never counterattacks either. Its only attack spends it, and a counterattack is not an order. Its attack reports `attacked` and then `destroyed` for the Naval Drone, with no reason, as for combat.
+- **Drones on properties.** A drone-class unit may fly over any property and end on neutral and own ones. Like every order, the rule is judged on what its player sees, so under fog it uses the last known owner. If the property changed hands out of sight, the drone stops on the last tile of its path where it may stand and that is free, at worst its starting tile. It then loses its action, as in an ambush. No new event is sent: the player sees the shortened move and, from there, the property's new owner.
+- **Servicing and upkeep.** A drone repaired and resupplied on an owned HQ, City, or Factory pays no fuel upkeep that turn, as an air unit on its owned Airport does.
+- **Drone Team on Mountains.** It is a foot unit, so it gets the Mountain vision bonus of 3.
+- **Doctrines are public.** Every seat's view includes the unit set and each seat's doctrine.
+- **Unit set and maps.** Map files may pre-deploy only the 18 base units, whatever the unit set.
+
 ## Doctrines
 
 The match setting **Unit set** has two values.

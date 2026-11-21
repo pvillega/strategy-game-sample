@@ -8,10 +8,10 @@
 // engine's view of the full game for the active seat. Under fog, hot-seat hides the map between turns.
 import type { Action, ClientMessage, Command, CreateMatchResponse, GameEvent, MatchInfo, ServerMessage, Tile } from "@game/protocol"
 import {
-  ENABLED_UNITS,
   MAX_UNIT_ID,
   apply,
   attackTargets,
+  buildableUnits,
   canEndOn,
   cargoOf,
   createGame,
@@ -20,6 +20,7 @@ import {
   eventsFor,
   findUnit,
   inBounds,
+  jammed,
   neighbours,
   idRollsNeeded,
   luckRollsNeeded,
@@ -98,6 +99,8 @@ const endTurnButton = $<HTMLButtonElement>("#end-turn")
 const mapChoice = $<HTMLSelectElement>("#map-choice")
 const resignButton = $<HTMLButtonElement>("#resign")
 const fogChoice = $<HTMLInputElement>("#fog-choice")
+const unitSetChoice = $<HTMLSelectElement>("#unit-set-choice")
+const doctrineChoice = $("#doctrine-choice")
 const handoverPanel = $("#handover")
 
 // ---- Geometry ----
@@ -402,7 +405,8 @@ function renderHeader() {
       const you = online?.seat === i ? " (you)" : ""
       const misses = online?.match?.misses[i] ? ` · missed ${online.match.misses[i]}` : ""
       const funds = p.funds === null ? `<span title="Hidden by fog of war">?</span>` : money(p.funds)
-      return `<span style="opacity:${p.alive ? 1 : 0.4}">${dot(i)}${SEAT_NAMES[i]}${you}: ${funds}${misses}</span>`
+      const doctrine = state.settings.doctrines ? ` <span class="fog" title="Doctrine: decides which units this seat can build">${rules.doctrines[state.settings.doctrines[i]].name}</span>` : ""
+      return `<span style="opacity:${p.alive ? 1 : 0.4}">${dot(i)}${SEAT_NAMES[i]}${you}${doctrine}: ${funds}${misses}</span>`
     })
     .join("")
   endTurnButton.disabled = !canAct()
@@ -466,14 +470,27 @@ function renderInfo() {
       <dt>Move</dt><dd>${type.move} (${type.moveType})</dd>
       <dt>Range</dt><dd>${type.range ? (type.range[0] === type.range[1] ? type.range[0] : type.range.join("–")) : "unarmed"}</dd>
       <dt>Vision</dt><dd>${type.vision}</dd>
-      <dt>Ammo</dt><dd>${!type.range ? "–" : unit.ammo === null ? "∞" : `${unit.ammo} / ${type.ammo}`}</dd>
+      <dt>Ammo</dt><dd>${!type.range ? "–" : type.oneWay ? "itself" : unit.ammo === null ? "∞" : `${unit.ammo} / ${type.ammo}`}</dd>
       <dt>Fuel</dt><dd>${unit.fuel} / ${type.fuel}${type.fuelPerDay ? ` (−${unit.submerged ? type.fuelPerDayHidden : type.fuelPerDay}/day)` : ""}</dd>
       ${type.cargo ? `<dt>Cargo</dt><dd>${cargo.length ? cargo.map((c) => `${unitType(c).name} (${shownHp(c.hp)})`).join(", ") : "empty"} · ${cargo.length}/${type.cargo.capacity}</dd>` : ""}
+      ${special(type) ? `<dt>Special</dt><dd>${special(type)}</dd>` : ""}
       ${unit.submerged !== undefined ? `<dt>Depth</dt><dd>${unit.submerged ? "Submerged" : "Surfaced"}</dd>` : ""}
       <dt>Status</dt><dd>${unit.owner !== state.activeSeat ? "Waiting" : unit.ready ? "Ready" : "Done"}</dd>
     </dl>`
   }
   info.innerHTML = html
+}
+
+/** The drone rules of 06-drones-and-doctrines.md that apply to a unit type, for the info panel. */
+function special(type: ReturnType<typeof unitType>): string {
+  const notes: string[] = []
+  if (type.class === "drone") notes.push("Drone: cannot end on another player's property")
+  if (type.oneWay) notes.push("One-way: destroyed by its own attack")
+  if (type.jammable) notes.push("Jammable: half attack near the target's Jammer")
+  if (type.jamRadius) notes.push(`Jams enemy drone attacks within ${type.jamRadius} hexes`)
+  if (type.canAttackSubmerged) notes.push("Can hit a submerged Submarine")
+  if (type.class === "foot" && !type.canCapture) notes.push("Cannot capture")
+  return notes.join("<br>")
 }
 
 function renderTooltip() {
@@ -490,7 +507,8 @@ function renderTooltip() {
   }
   const range = (min: number, max: number) => (min === max ? `${min}` : `${min}–${max}`)
   const counter = preview.counter ? `Counter: ${range(preview.counter.min, preview.counter.max)} HP` : "No counterattack"
-  tooltip.innerHTML = `Damage: ${range(preview.min, preview.max)} HP of ${target.hp}<br>${counter}`
+  const jam = jammed(state, { ...mode.unit, col: from.col, row: from.row }, target) ? "<br>Jammed: half attack" : ""
+  tooltip.innerHTML = `Damage: ${range(preview.min, preview.max)} HP of ${target.hp}<br>${counter}${jam}`
   const { x, y } = centre(target)
   tooltip.hidden = false
   tooltip.style.left = `${Math.max(0, Math.min(x - tooltip.offsetWidth / 2, cssWidth - tooltip.offsetWidth))}px`
@@ -784,7 +802,7 @@ function openUnload(unit: Unit, path: Tile[], drops: Drop[]) {
 function openBuild(at: Tile) {
   const seat = state.activeSeat
   const builds = propertyAt(state, at)!.type
-  const items = ENABLED_UNITS.filter((id) => rules.units[id].builtAt === builds).map((id) => ({
+  const items = buildableUnits(state, seat).filter((id) => rules.units[id].builtAt === builds).map((id) => ({
     label: rules.units[id].name,
     detail: money(rules.units[id].cost),
     disabled: validate(state, seat, { c: "build", at, type: id }) !== null,
@@ -890,8 +908,39 @@ function showGameOver(events: GameEvent[]) {
   })
 }
 
+const DOCTRINES = Object.keys(rules.doctrines)
+
+/**
+ * Keeps one doctrine choice per seat in `box`, named `doctrine0`, `doctrine1`, …, keeping earlier picks.
+ * Red defaults to Conventional and the other seats to Drone, the matchup the spec playtests.
+ */
+function doctrineFields(box: HTMLElement, seats: number, onChange?: () => void) {
+  const before = Array.from(box.querySelectorAll("select"), (s) => s.value)
+  if (before.length === seats) return
+  box.replaceChildren()
+  for (let seat = 0; seat < seats; seat++) {
+    const label = document.createElement("label")
+    label.innerHTML = `<span>${dot(seat)}${SEAT_NAMES[seat]}</span>`
+    const select = document.createElement("select")
+    select.name = `doctrine${seat}`
+    for (const id of DOCTRINES) select.add(new Option(rules.doctrines[id].name, id))
+    select.value = before[seat] ?? (seat === 0 ? "conventional" : "drone")
+    if (onChange) select.addEventListener("change", onChange)
+    label.append(select)
+    box.append(label)
+  }
+}
+
+/** The unit set settings chosen in a unit set select and its doctrine choices; nothing for Classic. */
+function unitSetSettings(unitSet: string, box: HTMLElement) {
+  return unitSet === "doctrines" ? { unitSet: "doctrines" as const, doctrines: Array.from(box.querySelectorAll("select"), (s) => s.value) } : {}
+}
+
 function newMatch() {
-  full = createGame(MAPS[Number(mapChoice.value)], { fog: fogChoice.checked })
+  const map = MAPS[Number(mapChoice.value)]
+  doctrineChoice.hidden = unitSetChoice.value !== "doctrines"
+  doctrineFields(doctrineChoice, map.seats, newMatch)
+  full = createGame(map, { fog: fogChoice.checked, ...unitSetSettings(unitSetChoice.value, doctrineChoice) })
   state = playerView(full, full.activeSeat)
   seatLogs = full.players.map(() => [])
   handover = false
@@ -943,6 +992,8 @@ function startOnline(matchId: string) {
   resignButton.hidden = false
   mapChoice.parentElement!.hidden = true
   fogChoice.parentElement!.hidden = true
+  unitSetChoice.parentElement!.hidden = true
+  doctrineChoice.hidden = true
   $("#new-match").hidden = true
   if (!token) {
     online.error = "Open this match with its seat link."
@@ -1047,13 +1098,22 @@ function setUpCreateForm() {
   const type = form.elements.namedItem("type") as HTMLSelectElement
   const deadline = form.elements.namedItem("turnSeconds") as HTMLSelectElement
   type.addEventListener("change", () => (deadline.value = type.value === "live" ? "600" : "86400"))
+  const unitSet = form.elements.namedItem("unitSet") as HTMLSelectElement
+  const doctrines = $("#create-doctrines")
+  const showDoctrines = () => {
+    doctrines.hidden = unitSet.value !== "doctrines"
+    doctrineFields(doctrines, MAPS.find((m) => m.name === map.value)!.seats)
+  }
+  unitSet.addEventListener("change", showDoctrines)
+  map.addEventListener("change", showDoctrines)
+  showDoctrines()
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault()
     const data = new FormData(form)
     const turnSeconds = data.get("turnSeconds") === "none" ? null : Number(data.get("turnSeconds"))
     links.textContent = "Creating…"
     try {
-      const res = await fetch("/api/matches", { method: "POST", body: JSON.stringify({ map: data.get("map"), type: data.get("type"), turnSeconds, fog: data.get("fog") === "on" }) })
+      const res = await fetch("/api/matches", { method: "POST", body: JSON.stringify({ map: data.get("map"), type: data.get("type"), turnSeconds, fog: data.get("fog") === "on", ...unitSetSettings(unitSet.value, doctrines) }) })
       if (!res.ok) throw new Error(`the server answered ${res.status}`)
       const { matchId, tokens } = (await res.json()) as CreateMatchResponse
       links.replaceChildren()
@@ -1080,6 +1140,7 @@ if (matchPath) {
   for (const [i, map] of MAPS.entries()) mapChoice.add(new Option(map.name, String(i)))
   mapChoice.addEventListener("change", newMatch)
   fogChoice.addEventListener("change", newMatch)
+  unitSetChoice.addEventListener("change", newMatch)
   $("#new-match").addEventListener("click", newMatch)
   setUpCreateForm()
   newMatch()

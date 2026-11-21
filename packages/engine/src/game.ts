@@ -1,6 +1,6 @@
 // Match state and the rules of docs/specs/02-game-rules.md, including fog of war and each seat's view.
 // Pure functions over plain data: the caller passes luck rolls in.
-import type { Action, Command, EliminationReason, GameEvent, Tile } from "@game/protocol"
+import type { Action, Command, EliminationReason, GameEvent, Tile, UnitSet } from "@game/protocol"
 import { distance, neighbours, sameTile } from "./hex"
 import { validateMap, type MapFile } from "./map"
 import {
@@ -14,6 +14,7 @@ import {
   SERVICES,
   SUB_HUNTERS,
   SUPPLIERS,
+  UNIT_SETS,
   UPKEEP_CLASSES,
   rules,
   shownHp,
@@ -67,6 +68,10 @@ export interface Settings {
   unitCap: number
   /** Absent in matches created before fog of war existed, which play without it. */
   fog?: boolean
+  /** Absent means Classic, as in matches created before milestone 5. */
+  unitSet?: UnitSet
+  /** With the Doctrines unit set: each seat's doctrine id, in seat order. Public to every seat. */
+  doctrines?: string[]
 }
 
 export interface GameState {
@@ -91,6 +96,8 @@ export const DEFAULT_SETTINGS: Settings = { fundsPerProperty: 1000, startingFund
 export function createGame(map: MapFile, settings: Partial<Settings> = {}): GameState {
   const errors = validateMap(map)
   if (errors.length > 0) throw new Error(`Invalid map "${map.name}": ${errors.join("; ")}`)
+  const unitSetError = validateUnitSet(settings, map.seats)
+  if (unitSetError) throw new Error(unitSetError)
   const s: GameState = {
     mapName: map.name,
     width: map.width,
@@ -115,7 +122,24 @@ export function createGame(map: MapFile, settings: Partial<Settings> = {}): Game
   return s
 }
 
+/** Why the unit set settings are invalid for a map with `seats` seats, or null when they are valid. */
+export function validateUnitSet(settings: Pick<Settings, "unitSet" | "doctrines">, seats: number): string | null {
+  const { unitSet, doctrines } = settings
+  if (unitSet !== undefined && !UNIT_SETS.includes(unitSet)) return `unitSet must be one of ${UNIT_SETS.join(", ")}`
+  if (unitSet !== "doctrines") return doctrines === undefined ? null : "doctrines need the Doctrines unit set"
+  const ids = Object.keys(rules.doctrines)
+  if (!Array.isArray(doctrines) || doctrines.length !== seats || !doctrines.every((d) => ids.includes(d))) {
+    return `doctrines must give each of the ${seats} seats one of ${ids.join(", ")}`
+  }
+  return null
+}
+
 // ---- Queries ----
+
+/** The unit types a seat may build: the 18 base units with the Classic unit set, else its doctrine's list. */
+export function buildableUnits(s: GameState, seat: number): string[] {
+  return s.settings.unitSet === "doctrines" ? rules.doctrines[s.settings.doctrines![seat]].units : ENABLED_UNITS
+}
 
 export function unitType(unit: Unit): UnitType {
   return rules.units[unit.type]
@@ -376,10 +400,19 @@ export function pathTo(s: GameState, reach: Map<number, Reach>, tile: Tile): Til
   return path
 }
 
-/** Whether the unit may end its move on the tile: empty, its own tile, or a friendly unit it can join or load into. */
+/**
+ * Whether the unit may end its move on the tile: empty, its own tile, or a friendly unit it can join or
+ * load into; and never, for a drone-class unit, a property owned by another player.
+ */
 export function canEndOn(s: GameState, unit: Unit, tile: Tile): boolean {
   const occupant = unitAt(s, tile)
-  return !occupant || occupant === unit || canJoin(unit, occupant) || canLoad(unit, occupant)
+  return mayStandOn(s, unit, tile) && (!occupant || occupant === unit || canJoin(unit, occupant) || canLoad(unit, occupant))
+}
+
+/** False only for a drone-class unit on a property owned by another player. */
+function mayStandOn(s: GameState, unit: Unit, tile: Tile): boolean {
+  const owner = unitType(unit).class === "drone" ? propertyAt(s, tile)?.owner : undefined
+  return owner === undefined || owner === null || owner === unit.owner
 }
 
 function canJoin(unit: Unit, into: Unit): boolean {
@@ -393,9 +426,9 @@ function canJoin(unit: Unit, into: Unit): boolean {
   )
 }
 
-/** Whether the attacker has a usable weapon against the defender, which only CRU and SUB have against a submerged Submarine. */
+/** Whether the attacker has a usable weapon against the defender; against a submerged Submarine only CRU, SUB, and the Naval Drone have one. */
 function canHit(attacker: Unit, defender: Unit): boolean {
-  if (defender.submerged && !SUB_HUNTERS.includes(attacker.type)) return false
+  if (defender.submerged && !SUB_HUNTERS.includes(attacker.type) && !unitType(attacker).canAttackSubmerged) return false
   return weapon(attacker.type, attacker.ammo, defender.type) !== null
 }
 
@@ -409,26 +442,41 @@ function weapon(attackerType: string, ammo: number | null, defenderType: string)
 }
 
 /**
- * Damage by the v1 formula: floor((base + luck) × attackerShownHP × (100 − stars × defenderShownHP) / 1000).
- * Returns null when the attacker has no usable weapon against the defender. `ammo` defaults to full.
+ * Damage by the v1 formula with defense at 100:
+ * floor((base × attack + luck × 100) × attackerShownHP × (100 − stars × defenderShownHP) / 100000), which
+ * with `attack` at 100 (the default; 50 when jammed) is floor((base + luck) × attackerShownHP × (100 − stars × defenderShownHP) / 1000).
+ * Units with the `air` move type get no stars. Returns null when the attacker has no usable weapon
+ * against the defender. `ammo` defaults to full.
  */
 export function combatDamage(
   attacker: { type: string; hp: number; ammo?: number | null },
   defender: { type: string; hp: number },
   defenderTerrain: string,
   luck: number,
+  attack = 100,
 ): number | null {
   const ammo = attacker.ammo === undefined ? rules.units[attacker.type].ammo : attacker.ammo
   const w = weapon(attacker.type, ammo, defender.type)
   if (!w) return null
-  const defenderClass = rules.units[defender.type].class
-  const stars = defenderClass === "heli" || defenderClass === "plane" ? 0 : rules.terrain[defenderTerrain].defense
-  const damage = Math.floor(((w.base + luck) * shownHp(attacker.hp) * (100 - stars * shownHp(defender.hp))) / 1000)
+  const stars = rules.units[defender.type].moveType === "air" ? 0 : rules.terrain[defenderTerrain].defense
+  const damage = Math.floor(((w.base * attack + luck * 100) * shownHp(attacker.hp) * (100 - stars * shownHp(defender.hp))) / 100000)
   return Math.max(0, damage)
 }
 
+/**
+ * Whether the attacker's fire at the defender is jammed: the attacker is jammable and the defender stands
+ * within the jam radius of a Jammer its owner has on the map. In a view, only Jammers the seat sees count.
+ */
+export function jammed(s: GameState, attacker: Unit, defender: Unit): boolean {
+  return (
+    !!unitType(attacker).jammable &&
+    s.units.some((u) => u.owner === defender.owner && unitType(u).jamRadius !== undefined && distance(u, defender) <= unitType(u).jamRadius!)
+  )
+}
+
 function damageOn(s: GameState, attacker: Unit, defender: Unit, luck: number): number | null {
-  return combatDamage(attacker, defender, s.tiles[defender.row * s.width + defender.col], luck)
+  const attack = jammed(s, attacker, defender) ? rules.jamming.attack : 100
+  return combatDamage(attacker, defender, s.tiles[defender.row * s.width + defender.col], luck, attack)
 }
 
 function isDirect(type: UnitType): boolean {
@@ -454,6 +502,21 @@ export interface DamagePreview {
   counter: { min: number; max: number } | null
 }
 
+/**
+ * Whether a surviving defender counterattacks: the attack came from distance 1, the defender is a direct
+ * unit with a usable weapon, and neither side is one-way. A one-way attacker is gone; a one-way defender
+ * (the Naval Drone) attacks only by spending itself, which is its own order.
+ */
+function firesBack(attacker: Unit, defender: Unit): boolean {
+  return (
+    distance(attacker, defender) === 1 &&
+    isDirect(unitType(defender)) &&
+    !unitType(attacker).oneWay &&
+    !unitType(defender).oneWay &&
+    canHit(defender, attacker)
+  )
+}
+
 /** Damage range for an attack from `from`, over every luck roll (or luck 0 with luck off). */
 export function damagePreview(s: GameState, attacker: Unit, from: Tile, defender: Unit): DamagePreview | null {
   const maxLuck = s.settings.luck ? 9 : 0
@@ -462,8 +525,8 @@ export function damagePreview(s: GameState, attacker: Unit, from: Tile, defender
   const max = damageOn(s, moved, defender, maxLuck)
   if (min === null || max === null) return null
   let counter: DamagePreview["counter"] = null
-  if (distance(from, defender) === 1 && isDirect(unitType(defender)) && canHit(defender, moved) && defender.hp - min > 0) {
-    const at = (hp: number, luck: number) => combatDamage({ ...defender, hp }, moved, s.tiles[from.row * s.width + from.col], luck)
+  if (firesBack(moved, defender) && defender.hp - min > 0) {
+    const at = (hp: number, luck: number) => damageOn(s, { ...defender, hp }, moved, luck)
     const low = at(Math.max(1, defender.hp - max), 0)
     const high = at(defender.hp - min, maxLuck)
     if (low !== null && high !== null) counter = { min: defender.hp - max > 0 ? low : 0, max: high }
@@ -510,7 +573,7 @@ function validateBuild(s: GameState, seat: number, at: Tile, typeId: string): st
   const property = propertyAt(s, at)
   if (!property || property.owner !== seat) return "You do not own a property there"
   const type = rules.units[typeId]
-  if (!type || !ENABLED_UNITS.includes(typeId)) return `Unit type ${typeId} is not available`
+  if (!type || !buildableUnits(s, seat).includes(typeId)) return `Unit type ${typeId} is not available`
   if (type.builtAt !== property.type) return `${type.name} cannot be built at a ${property.type}`
   if (unitAt(s, at)) return "The property is occupied"
   if (s.players[seat].funds! < type.cost) return "Not enough funds"
@@ -548,6 +611,7 @@ function validateOrder(s: GameState, seat: number, unitId: number, path: Tile[],
     return null
   }
   if (occupant && occupant !== unit) return "The destination is occupied"
+  if (!mayStandOn(s, unit, end)) return `${type.name} cannot end its move on another player's property`
   switch (action.a) {
     case "wait":
       return null
@@ -720,6 +784,12 @@ function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, 
     ambusher = unitAt(s, path[blocked])!
     path = path.slice(0, blocked)
   }
+  // Under fog a drone may be sent onto a property that changed hands out of its owner's sight. It stops
+  // on the last tile of its path where it may stand and is free, at worst its own, and loses its action.
+  const stopped = !mayStandOn(s, unit, path[path.length - 1])
+  if (stopped) {
+    while (path.length > 1 && !(mayStandOn(s, unit, path[path.length - 1]) && !unitAt(s, path[path.length - 1]))) path = path.slice(0, -1)
+  }
   if (path.length > 1) {
     const cost = path.slice(1).reduce((sum, t) => sum + terrainAt(s, t).moveCost[type.moveType]!, 0)
     vacate(s, unit)
@@ -736,6 +806,7 @@ function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, 
     events.push({ e: "ambushed", unit: unit.id, by: ambusher.id })
     return
   }
+  if (stopped) return
 
   if (action.a === "load") {
     const transport = s.units.find((u) => u !== unit && sameTile(u, unit))!
@@ -792,9 +863,8 @@ function applyOrder(s: GameState, unitId: number, path: Tile[], action: Action, 
     const target = unitAt(s, action.target)!
     const luck = (i: number) => (s.settings.luck ? (rolls[i] ?? 0) : 0)
     strike(s, unit, target, luck(0), false, events)
-    if (target.hp > 0 && distance(unit, target) === 1 && isDirect(unitType(target)) && canHit(target, unit)) {
-      strike(s, target, unit, luck(1), true, events)
-    }
+    if (type.oneWay) destroy(s, unit, events)
+    else if (target.hp > 0 && firesBack(unit, target)) strike(s, target, unit, luck(1), true, events)
   }
 }
 

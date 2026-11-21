@@ -56,10 +56,10 @@ Done means: a test client that logs every message it receives never sees an enem
 
 Specified in `06-drones-and-doctrines.md`. It comes after fog of war because the Recon Drone and Jammer matter mostly under fog.
 
-- [ ] Engine merges `data/drones-v1-draft.json` over the base rules
-- [ ] Recon Drone, Bomber Drone, Drone Team, Naval Drone, Jammer
-- [ ] One-way attack, jamming, drone-class servicing, and the rule that drones may not end on another player's property
-- [ ] Unit set setting, a doctrine per seat chosen by the host at match creation, build menu limited by doctrine
+- [x] Engine merges `data/drones-v1-draft.json` over the base rules
+- [x] Recon Drone, Bomber Drone, Drone Team, Naval Drone, Jammer
+- [x] One-way attack, jamming, drone-class servicing, and the rule that drones may not end on another player's property
+- [x] Unit set setting, a doctrine per seat chosen by the host at match creation, build menu limited by doctrine
 - [ ] Playtest mirror matches, then Conventional against Drone, and record the tuning in the data file
 
 Done means: the worked examples in `06-drones-and-doctrines.md` pass as engine tests, and two people have finished a Conventional-against-Drone match on a fog map.

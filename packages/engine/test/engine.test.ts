@@ -3,23 +3,32 @@ import twinRivers from "../../../maps/twin-rivers.json"
 import coralStrait from "../../../maps/coral-strait.json"
 import type { Action, Command, Tile } from "@game/protocol"
 import {
+  ENABLED_UNITS,
   apply,
   attackTargets,
+  buildableUnits,
+  canEndOn,
+  canLoad,
   combatDamage,
   createGame,
+  damagePreview,
   distance,
   eventsFor,
   findUnit,
   idRollsNeeded,
   neighbours,
+  pathTo,
   pixelToTile,
   playerView,
+  propertyAt,
+  reachable,
   rules,
   tileToPixel,
   unitCount,
   unitVisible,
   validate,
   validateMap,
+  validateUnitSet,
   vision,
   type GameState,
   type MapFile,
@@ -745,10 +754,11 @@ describe("full roster on Coral Strait", () => {
       const s = createGame(map, { startingFunds: 100000 })
       s.activeSeat = seat
       s.players[seat].funds = 100000
-      expect(Object.keys(rules.units)).toHaveLength(18)
+      // rules.units also holds the five drone-era units, which the Classic unit set does not build.
+      expect(ENABLED_UNITS).toHaveLength(18)
       for (const [id, type] of Object.entries(rules.units)) {
         const at = s.properties.find((p) => p.owner === seat && p.type === type.builtAt)!
-        expect(validate(s, seat, { c: "build", at, type: id }), id).toBeNull()
+        expect(validate(s, seat, { c: "build", at, type: id }), id).toBe(ENABLED_UNITS.includes(id) ? null : `Unit type ${id} is not available`)
       }
     }
   })
@@ -769,5 +779,233 @@ describe("full roster on Coral Strait", () => {
       }
     }
     expect(missing).toEqual([])
+  })
+})
+
+describe("drones and doctrines", () => {
+  const doctrineGame = (doctrines = ["conventional", "drone"], extra: Partial<Parameters<typeof createGame>[1]> = {}) =>
+    createGame(testMap(), { unitSet: "doctrines", doctrines, ...extra })
+  const attack = (unit: Unit, target: Unit): Command => order(unit, [[unit.col, unit.row]], { a: "attack", target: t(target.col, target.row) })
+
+  // The worked examples table in 06-drones-and-doctrines.md: attack 50 is the jammed row.
+  it.each([
+    ["DTM", "LTK", "plains", 100, 49, 57],
+    ["DTM", "LTK", "plains", 50, 24, 32],
+    ["BDR", "INF", "city", 100, 42, 48],
+    ["NDR", "BSH", "sea", 100, 70, 79],
+    ["FLK", "BDR", "woods", 100, 120, 129],
+  ])("worked example: %s against %s on %s at attack %i", (attacker, defender, terrain, attackTerm, luck0, luck9) => {
+    const a = { type: attacker, hp: 100 }
+    const d = { type: defender, hp: 100 }
+    expect(combatDamage(a, d, terrain, 0, attackTerm)).toBe(luck0)
+    expect(combatDamage(a, d, terrain, 9, attackTerm)).toBe(luck9)
+  })
+
+  it("plays the worked examples through apply, with the Jammer, the one-way Naval Drone, and Woods", () => {
+    const s = doctrineGame()
+    setTiles(s, "sea", [[1, 5], [2, 5]])
+    setTiles(s, "woods", [[5, 1]])
+    const team = place(s, "DTM", 0, 1, 3)
+    const tank = place(s, "LTK", 1, 4, 3) // distance 3, plains
+    const navy = place(s, "NDR", 0, 1, 5)
+    const battleship = place(s, "BSH", 1, 2, 5)
+    const flak = place(s, "FLK", 0, 4, 1)
+    const bomber = place(s, "BDR", 1, 5, 1) // over Woods
+    const rolls = [0, 0]
+    expect(apply(s, attack(team, tank), rolls).events[0]).toMatchObject({ damage: 49 })
+    expect(apply(s, attack(flak, bomber), rolls).events[0]).toMatchObject({ damage: 120, hp: 0 })
+    const strike = apply(s, attack(navy, battleship), [9, 9])
+    expect(strike.events).toEqual([
+      { e: "attacked", attacker: navy.id, defender: battleship.id, damage: 79, hp: 21, counter: false },
+      { e: "destroyed", unit: navy.id },
+    ])
+    expect(findUnit(strike.state, navy.id)).toBeUndefined()
+    // The Jammer of the target's owner, 2 hexes from the target, halves the attack term.
+    place(s, "JAM", 1, 6, 3)
+    expect(apply(s, attack(team, tank), rolls).events[0]).toMatchObject({ damage: 24 })
+    expect(apply(s, attack(team, tank), [9, 0]).events[0]).toMatchObject({ damage: 32 })
+  })
+
+  it("jams only jammable attackers, only near the target owner's Jammer, and does not stack", () => {
+    const s = doctrineGame()
+    const team = place(s, "DTM", 0, 1, 3)
+    const artillery = place(s, "ART", 0, 2, 2)
+    const tank = place(s, "LTK", 1, 4, 3)
+    const hit = (st: GameState, unit: Unit) => (apply(st, attack(unit, tank), [0, 0]).events[0] as { damage: number }).damage
+    const far = place(s, "JAM", 1, 7, 3) // distance 3: out of radius
+    expect(distance(far, tank)).toBe(3)
+    expect(hit(s, team)).toBe(49)
+    place(s, "JAM", 0, 5, 3) // the attacker's own Jammer next to the target does nothing
+    expect(hit(s, team)).toBe(49)
+    place(s, "JAM", 1, 6, 3)
+    place(s, "JAM", 1, 4, 2)
+    expect(hit(s, team)).toBe(24) // two Jammers: still 50, not 25
+    expect(distance(artillery, tank)).toBe(3)
+    expect(hit(s, artillery)).toBe(63) // Artillery is not jammable: 70 base on plains
+  })
+
+  it("jams a Bomber Drone's counterattack on a unit next to that unit's owner's Jammer", () => {
+    const s = doctrineGame()
+    const inf = place(s, "INF", 0, 2, 5)
+    const bomber = place(s, "BDR", 1, 3, 5)
+    // Infantry hits the Bomber Drone for 30 (air: no stars), leaving it at 7 shown HP; it fires back with base 60.
+    const counter = (st: GameState) => apply(st, attack(inf, bomber), [0, 0]).events[1]
+    expect(counter(s)).toMatchObject({ attacker: bomber.id, counter: true, damage: 37 })
+    place(s, "JAM", 0, 1, 5)
+    expect(counter(s)).toMatchObject({ attacker: bomber.id, counter: true, damage: 18 })
+    expect(damagePreview(s, inf, inf, bomber)!.counter).toEqual({ min: 18, max: 24 })
+  })
+
+  it("previews the unjammed value under fog when the Jammer is hidden, while the attack is jammed", () => {
+    const s = doctrineGame(undefined, { fog: true })
+    const team = place(s, "DTM", 0, 1, 3)
+    place(s, "INF", 0, 3, 2) // spotter: sees the tank, not the Jammer
+    const tank = place(s, "LTK", 1, 4, 3)
+    const jammer = place(s, "JAM", 1, 6, 3)
+    const view = playerView(s, 0)
+    expect(view.units.map((u) => u.id)).toContain(tank.id)
+    expect(view.units.map((u) => u.id)).not.toContain(jammer.id)
+    expect(damagePreview(view, team, team, tank)).toMatchObject({ min: 49, max: 57, counter: null })
+    const before = s
+    const { state, events } = apply(s, attack(team, tank), [0, 0])
+    expect(events).toEqual([{ e: "attacked", attacker: team.id, defender: tank.id, damage: 24, hp: 76, counter: false }])
+    // Nothing the attacker receives names or shows the Jammer.
+    const seen = eventsFor(before, state, events, 0)
+    expect(seen.some((e) => Object.values(e).includes(jammer.id))).toBe(false)
+    expect(playerView(state, 0).units.map((u) => u.id)).not.toContain(jammer.id)
+    // Once the attacker sees the Jammer, the preview shows the jammed value.
+    place(s, "RDR", 0, 4, 1)
+    expect(damagePreview(playerView(s, 0), team, team, tank)).toMatchObject({ min: 24, max: 32 })
+  })
+
+  it("removes a Naval Drone after its attack, routing its owner only if it was the last unit, and never counterattacks with one", () => {
+    const s = doctrineGame()
+    setTiles(s, "sea", [[2, 3], [3, 3], [4, 3], [5, 3]])
+    const navy = place(s, "NDR", 0, 2, 3)
+    const cruiser = place(s, "CRU", 1, 3, 3)
+    const last = apply(s, attack(navy, cruiser), [0, 0])
+    expect(last.events.map((e) => e.e)).toEqual(["attacked", "destroyed", "eliminated", "matchOver"])
+    expect(last.events).toContainEqual({ e: "eliminated", seat: 0, reason: "rout" })
+    place(s, "INF", 0, 0, 6)
+    const more = apply(s, attack(navy, cruiser), [0, 0])
+    expect(more.events).toEqual([
+      { e: "attacked", attacker: navy.id, defender: cruiser.id, damage: 35, hp: 65, counter: false },
+      { e: "destroyed", unit: navy.id },
+    ])
+    expect(more.state.players[0].alive).toBe(true)
+    // Attacked by the Cruiser, the Naval Drone does not fire back, and the preview says so.
+    const t1 = { ...s, activeSeat: 1 }
+    expect(damagePreview(t1, cruiser, cruiser, navy)!.counter).toBeNull()
+    expect(apply(t1, attack(cruiser, navy), [0, 0]).events.map((e) => e.e)).toEqual(["attacked"])
+  })
+
+  it("lets the Naval Drone attack a submerged Submarine", () => {
+    const s = doctrineGame()
+    setTiles(s, "sea", [[2, 3], [3, 3]])
+    const navy = place(s, "NDR", 0, 2, 3)
+    const team = place(s, "DTM", 0, 0, 3)
+    const sub = place(s, "SUB", 1, 3, 3)
+    sub.submerged = true
+    expect(attackTargets(s, navy, navy, false)).toEqual([sub])
+    expect(attackTargets(s, team, team, false)).toEqual([])
+    expect(apply(s, attack(navy, sub), [0, 0]).events[0]).toMatchObject({ defender: sub.id, damage: 70 })
+  })
+
+  it("keeps drones off other players' properties but lets them cross them and land on neutral or own ones", () => {
+    const s = doctrineGame()
+    s.properties.find((p) => p.col === 4 && p.row === 4)!.owner = 1
+    const drone = place(s, "RDR", 0, 4, 3)
+    expect(validate(s, 0, order(drone, [[4, 3], [4, 4]], { a: "wait" }))).toBe("Recon Drone cannot end its move on another player's property")
+    expect(validate(s, 0, order(drone, [[4, 3], [4, 4], [4, 5]], { a: "wait" }))).toBeNull()
+    expect(validate(s, 0, order(drone, [[4, 3], [5, 4], [5, 5], [5, 6], [5, 7]], { a: "wait" }))).toMatch(/another player's property/) // seat 1's Factory
+    expect(reachable(s, drone).has(4 * 8 + 4)).toBe(true)
+    expect(canEndOn(s, drone, t(4, 4))).toBe(false)
+    s.properties.find((p) => p.col === 4 && p.row === 4)!.owner = null
+    expect(validate(s, 0, order(drone, [[4, 3], [4, 4]], { a: "wait" }))).toBeNull()
+    // A Drone Team is a foot unit, not drone class, but cannot capture.
+    s.properties.find((p) => p.col === 4 && p.row === 4)!.owner = 1
+    const team = place(s, "DTM", 0, 3, 4)
+    expect(validate(s, 0, order(team, [[3, 4], [4, 4]], { a: "wait" }))).toBeNull()
+    expect(validate(s, 0, order(team, [[3, 4], [4, 4]], { a: "capture" }))).toBe("Drone Team cannot capture")
+  })
+
+  it("stops a drone sent under fog onto a property that changed hands out of sight before it, without its action", () => {
+    const s = doctrineGame(undefined, { fog: true })
+    const city = s.properties.find((p) => p.col === 4 && p.row === 4)!
+    city.owner = 1
+    city.known = [null, 1]
+    const drone = place(s, "RDR", 0, 0, 0)
+    const view = playerView(s, 0)
+    expect(propertyAt(view, t(4, 4))!.owner).toBeNull()
+    const path = pathTo(view, reachable(view, drone), t(4, 4))!
+    const command: Command = { c: "order", unit: drone.id, path, action: { a: "wait" } }
+    expect(validate(s, 0, command)).toBeNull()
+    const { state, events } = apply(s, command)
+    const moved = findUnit(state, drone.id)!
+    expect(events).toEqual([{ e: "moved", unit: drone.id, path: path.slice(0, -1) }])
+    expect(t(moved.col, moved.row)).toEqual(path.at(-2))
+    expect(moved.ready).toBe(false)
+    expect(propertyAt(playerView(state, 0), t(4, 4))!.owner).toBe(1) // now seen
+  })
+
+  it("repairs and resupplies drones on owned HQs, Cities, and Factories, burns 5 fuel a day elsewhere, and crashes them at 0", () => {
+    let s = doctrineGame(["drone", "drone"])
+    const onHq = place(s, "RDR", 0, 0, 0, 50)
+    onHq.fuel = 3
+    const out = place(s, "BDR", 0, 3, 3)
+    out.ammo = 1
+    const dying = place(s, "RDR", 0, 5, 3)
+    dying.fuel = 5
+    const truck = place(s, "SUP", 0, 3, 4)
+    expect(distance(truck, out)).toBe(1)
+    const { state, events } = endTurns(s, 2)
+    s = state
+    expect(findUnit(s, onHq.id)).toMatchObject({ hp: 70, fuel: 30 }) // serviced, so no upkeep
+    expect(findUnit(s, out.id)).toMatchObject({ fuel: 25, ammo: 3 }) // resupplied by the truck, then upkeep
+    expect(findUnit(s, dying.id)).toBeUndefined()
+    expect(events).toContainEqual({ e: "destroyed", unit: dying.id, reason: "fuel" })
+    // No transport carries a drone.
+    const heli = place(s, "THL", 0, 2, 2)
+    expect(canLoad(findUnit(s, out.id)!, heli)).toBe(false)
+  })
+
+  it("shows what a Recon Drone sees under fog and lets indirect units fire at it, and never hides drones in Woods", () => {
+    const s = createGame(testMap(), { fog: true, unitSet: "doctrines", doctrines: ["drone", "conventional"] })
+    setTiles(s, "woods", [[4, 3]])
+    const artillery = place(s, "ART", 0, 1, 3) // vision 1
+    const target = place(s, "INF", 1, 3, 3) // distance 2
+    const bomber = place(s, "BDR", 1, 4, 3) // distance 3, Woods
+    expect(attackTargets(playerView(s, 0), artillery, artillery, false)).toEqual([])
+    place(s, "RDR", 0, 1, 6)
+    const view = playerView(s, 0)
+    expect(view.units.map((u) => u.id)).toEqual(expect.arrayContaining([target.id, bomber.id]))
+    expect(attackTargets(view, artillery, artillery, false).map((u) => u.id)).toEqual([target.id]) // ART has no value against BDR
+  })
+
+  it("limits building to each seat's doctrine, keeps pre-deployed units usable, and validates the setting", () => {
+    const s = doctrineGame()
+    s.players[0].funds = 50000
+    const can = (seat: number, type: string, at: Tile) => validate({ ...s, activeSeat: seat, players: s.players.map((p) => ({ ...p, funds: 50000 })) }, seat, { c: "build", at, type })
+    expect(buildableUnits(s, 0)).toHaveLength(20)
+    expect(buildableUnits(s, 1)).toHaveLength(15)
+    expect(can(0, "HTK", t(2, 0))).toBeNull()
+    expect(can(0, "RDR", t(2, 0))).toBeNull()
+    expect(can(0, "DTM", t(2, 0))).toBe("Unit type DTM is not available")
+    expect(can(1, "DTM", t(5, 7))).toBeNull()
+    expect(can(1, "HTK", t(5, 7))).toBe("Unit type HTK is not available")
+    const built = apply(s, { c: "build", at: t(2, 0), type: "JAM" })
+    expect(built.events).toContainEqual(expect.objectContaining({ e: "built", type: "JAM", cost: 6000 }))
+    // A doctrine limits building only: a pre-deployed Heavy Tank of the Drone seat still moves.
+    const preset = createGame(testMap({ units: [{ col: 6, row: 6, type: "HTK", owner: 1 }] }), { unitSet: "doctrines", doctrines: ["conventional", "drone"] })
+    const htk = preset.units[0]
+    expect(validate(apply(preset, { c: "endTurn" }).state, 1, order(htk, [[6, 6], [5, 6]], { a: "wait" }))).toBeNull()
+    expect(() => createGame(testMap(), { unitSet: "doctrines", doctrines: ["drone"] })).toThrow(/each of the 2 seats/)
+    expect(() => createGame(testMap(), { unitSet: "doctrines", doctrines: ["drone", "rebels"] })).toThrow(/each of the 2 seats/)
+    expect(() => createGame(testMap(), { doctrines: ["drone", "drone"] })).toThrow(/Doctrines unit set/)
+    expect(validateUnitSet({ unitSet: "classic" }, 2)).toBeNull()
+    // Without the new settings, a match is created exactly as before milestone 5.
+    expect(Object.keys(createGame(testMap()).settings).sort()).toEqual(["fog", "fundsPerProperty", "luck", "startingFunds", "unitCap"])
+    const classic = createGame(testMap(), { startingFunds: 50000 })
+    expect(validate(classic, 0, { c: "build", at: t(2, 0), type: "RDR" })).toBe("Unit type RDR is not available")
   })
 })

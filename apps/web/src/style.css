@@ -15,8 +15,9 @@ body {
 
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 24px;
+  gap: 8px 24px;
   padding: 10px 16px;
   background: #121518;
   border-bottom: 1px solid #2c3238;
@@ -311,4 +312,23 @@ button.secondary:hover:not(:disabled) {
 
 .error {
   color: #f08080;
+}
+
+.doctrines {
+  display: flex;
+  gap: 12px;
+}
+
+#create .doctrines {
+  display: grid;
+  gap: 8px;
+}
+
+.doctrines[hidden] {
+  display: none;
+}
+
+header > *,
+#funds > span {
+  white-space: nowrap;
 }

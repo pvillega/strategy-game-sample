@@ -107,7 +107,14 @@ export interface CreateMatchRequest {
   turnSeconds?: number | null
   /** Fog of war; off by default. */
   fog?: boolean
+  /** Classic (the default) builds the 18 base units; Doctrines gives each seat a doctrine. */
+  unitSet?: UnitSet
+  /** With the Doctrines unit set only: one doctrine id per seat, in seat order, such as ["conventional", "drone"]. */
+  doctrines?: string[]
 }
+
+/** The match setting of docs/specs/06-drones-and-doctrines.md. */
+export type UnitSet = "classic" | "doctrines"
 
 export interface CreateMatchResponse {
   matchId: string

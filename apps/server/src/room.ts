@@ -20,6 +20,7 @@ import {
   luckRollsNeeded,
   playerView,
   validate,
+  validateUnitSet,
   type GameState,
   type MapFile,
 } from "@game/engine"
@@ -117,7 +118,12 @@ export class Room {
     const map = request.map === undefined ? MAPS[0] : MAPS.find((m) => m.name === request.map)
     if (!map) throw new RoomError(`map must be one of ${MAPS.map((m) => m.name).join(", ")}`)
     if (request.fog !== undefined && typeof request.fog !== "boolean") throw new RoomError("fog must be true or false")
-    const state = createGame(map, { fog: request.fog ?? false })
+    // The unit set settings go into the state only when given, so a Classic match is stored as before milestone 5.
+    const unitSet = request.unitSet === undefined ? {} : { unitSet: request.unitSet, doctrines: request.doctrines }
+    if (request.unitSet === undefined && request.doctrines !== undefined) throw new RoomError("doctrines need the Doctrines unit set")
+    const unitSetError = validateUnitSet(unitSet, map.seats)
+    if (unitSetError) throw new RoomError(unitSetError)
+    const state = createGame(map, { fog: request.fog ?? false, ...unitSet })
     const tokens = state.players.map(() => randomToken())
     const now = this.host.now()
     const match: MatchRecord = {
