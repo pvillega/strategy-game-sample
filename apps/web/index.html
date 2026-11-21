@@ -33,7 +33,7 @@
         <div id="tooltip" hidden></div>
         <div id="banner" hidden></div>
       </div>
-      <aside>
+      <aside id="side">
         <section id="replay" hidden>
           <h2>Replay</h2>
           <div id="replay-status"></div>
@@ -89,6 +89,13 @@
           <p id="ed-note" class="hint"></p>
         </section>
         <section id="info"></section>
+        <p class="hint">Click a unit to move it. Click your empty Factory, Airport, or Port to build. Move a unit onto your transport to load it. <span id="doctrine-hint" hidden>With the Doctrines unit set, each seat builds only its doctrine's units.</span> Right-click or Esc to go back.</p>
+      </aside>
+      <aside id="log-column">
+        <section>
+          <h2>Log</h2>
+          <ol id="log"></ol>
+        </section>
         <section id="online" hidden>
           <h2>Play online</h2>
           <form id="create">
@@ -121,11 +128,6 @@
           </form>
           <div id="links"></div>
         </section>
-        <section>
-          <h2>Log</h2>
-          <ol id="log"></ol>
-        </section>
-        <p class="hint">Click a unit to move it. Click your empty Factory, Airport, or Port to build. Move a unit onto your transport to load it. <span id="doctrine-hint" hidden>With the Doctrines unit set, each seat builds only its doctrine's units.</span> Right-click or Esc to go back.</p>
       </aside>
     </main>
     <div id="game-over" hidden></div>

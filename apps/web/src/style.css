@@ -62,19 +62,73 @@ button:disabled {
   cursor: default;
 }
 
+/* The map, with the panels below it in a narrow window, beside it in a wider one, and the log as a
+   third column in the widest. The client reads these columns to size the map (fitScale in main.ts). */
 main {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   padding: 16px;
-  align-items: flex-start;
+  align-items: start;
+  justify-content: center;
 }
 
 #board {
   position: relative;
-  /* Wide maps (up to 40 columns) scroll here instead of pushing the side panel off the page. */
-  flex: 0 1 auto;
-  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
   overflow-x: auto;
+}
+
+@media (min-width: 900px) {
+  main {
+    grid-template-columns: minmax(0, auto) 300px;
+    grid-template-rows: auto 1fr;
+  }
+
+  #board {
+    grid-row: 1 / span 2;
+  }
+}
+
+@media (min-width: 1700px) {
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  main {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    grid-template-columns: minmax(0, auto) 300px 300px;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  #board {
+    grid-row: auto;
+    align-self: start;
+  }
+
+  aside {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  #log-column section:first-child {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #log-column #log {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+  }
 }
 
 canvas {
@@ -145,9 +199,7 @@ canvas {
 }
 
 aside {
-  flex: 1 0 300px;
-  min-width: 300px;
-  max-width: 340px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -462,7 +514,9 @@ a {
   white-space: nowrap;
 }
 
-body.editing aside {
-  max-width: 440px;
-  flex-basis: 440px;
+/* The editor's form needs a wider panel than a match's, and has no log column. */
+@media (min-width: 900px) {
+  body.editing main {
+    grid-template-columns: minmax(0, auto) 440px;
+  }
 }

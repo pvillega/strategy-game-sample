@@ -113,6 +113,7 @@ let hover: Tile | null = null
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!
 const canvas = $<HTMLCanvasElement>("#map")
 const ctx = canvas.getContext("2d")!
+const main = $("main")
 const menu = $("#menu")
 const tooltip = $("#tooltip")
 const banner = $("#banner")
@@ -127,27 +128,52 @@ const handoverPanel = $("#handover")
 
 // ---- Geometry ----
 
+// The map is drawn in map units, where a hex has circumradius SIZE, and the canvas shows it `scale`
+// times larger so that it fills the room the page has for it.
 const SIZE = 28
 const PAD = 12
 const HEX_W = Math.sqrt(3) * SIZE
 const X0 = PAD + HEX_W / 2
 const Y0 = PAD + SIZE
-let cssWidth = 0
-let cssHeight = 0
+const MIN_SCALE = 0.7
+const MAX_SCALE = 1.8
+let mapWidth = 0
+let mapHeight = 0
+let scale = 0
+let canvasKey = ""
 
-/** Fits the canvas to the current map; online, the map is known only once the server's view arrives. */
-function sizeCanvas() {
+/** The largest scale at which the map fits beside the panels and above the bottom of the window. */
+function fitScale(): number {
+  const layout = getComputedStyle(main)
+  const px = (value: string) => parseFloat(value) || 0
+  // The first grid column holds the map; the others are the panels beside it, if the window has room for any.
+  const columns = layout.gridTemplateColumns.split(" ").map(px)
+  const beside = columns.slice(1).reduce((sum, w) => sum + w, 0) + px(layout.columnGap) * (columns.length - 1)
+  const roomX = main.clientWidth - px(layout.paddingLeft) - px(layout.paddingRight) - beside
+  const roomY = window.innerHeight - (main.getBoundingClientRect().top + window.scrollY) - px(layout.paddingTop) - px(layout.paddingBottom)
+  // With the panels below the map the page scrolls anyway, so only the width limits the map.
+  const fit = columns.length > 1 ? Math.min(roomX / mapWidth, roomY / mapHeight) : roomX / mapWidth
+  return Math.max(MIN_SCALE, Math.min(MAX_SCALE, fit))
+}
+
+/** Fits the canvas to the current map and window; online, the map is known only once the server's view arrives. */
+function sizeCanvas(refit = false) {
   const width = Math.ceil(PAD * 2 + HEX_W * (state.width + 0.5))
   const height = Math.ceil(PAD * 2 + SIZE * 2 + SIZE * 1.5 * (state.height - 1))
-  if (width === cssWidth && height === cssHeight) return
-  cssWidth = width
-  cssHeight = height
+  if (refit || width !== mapWidth || height !== mapHeight) {
+    mapWidth = width
+    mapHeight = height
+    scale = fitScale()
+  }
   const dpr = window.devicePixelRatio || 1
-  canvas.width = cssWidth * dpr
-  canvas.height = cssHeight * dpr
-  canvas.style.width = `${cssWidth}px`
-  canvas.style.height = `${cssHeight}px`
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  const key = `${mapWidth}x${mapHeight}@${scale}@${dpr}`
+  if (key === canvasKey) return
+  canvasKey = key
+  canvas.width = Math.round(mapWidth * scale * dpr)
+  canvas.height = Math.round(mapHeight * scale * dpr)
+  canvas.style.width = `${mapWidth * scale}px`
+  canvas.style.height = `${mapHeight * scale}px`
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0)
 }
 
 /**
@@ -174,6 +200,7 @@ function visibleUnitAt(t: Tile): Unit | undefined {
 
 const key = (t: Tile) => t.row * state.width + t.col
 
+/** Centre of a tile in map units. */
 function centre(t: Tile) {
   const p = tileToPixel(t, SIZE)
   return { x: p.x + X0, y: p.y + Y0 }
@@ -181,7 +208,7 @@ function centre(t: Tile) {
 
 function tileFromEvent(ev: MouseEvent): Tile | null {
   const r = canvas.getBoundingClientRect()
-  const t = pixelToTile(ev.clientX - r.left - X0, ev.clientY - r.top - Y0, SIZE)
+  const t = pixelToTile((ev.clientX - r.left) / scale - X0, (ev.clientY - r.top) / scale - Y0, SIZE)
   return inBounds(state, t) ? t : null
 }
 
@@ -373,7 +400,7 @@ function drawPath(path: Tile[]) {
 
 function draw() {
   sizeCanvas()
-  ctx.clearRect(0, 0, cssWidth, cssHeight)
+  ctx.clearRect(0, 0, mapWidth, mapHeight)
   for (const t of allTiles()) drawTerrain(t)
   const seat = viewer()
   if (state.settings.fog && seat !== null) {
@@ -559,8 +586,8 @@ function renderTooltip() {
   tooltip.innerHTML = `Damage: ${range(preview.min, preview.max)} HP of ${target.hp}<br>${counter}${jam}`
   const { x, y } = centre(target)
   tooltip.hidden = false
-  tooltip.style.left = `${Math.max(0, Math.min(x - tooltip.offsetWidth / 2, cssWidth - tooltip.offsetWidth))}px`
-  tooltip.style.top = `${Math.max(0, y - SIZE - tooltip.offsetHeight - 4)}px`
+  tooltip.style.left = `${Math.max(0, Math.min(x * scale - tooltip.offsetWidth / 2, mapWidth * scale - tooltip.offsetWidth))}px`
+  tooltip.style.top = `${Math.max(0, (y - SIZE) * scale - tooltip.offsetHeight - 4)}px`
 }
 
 function render() {
@@ -587,10 +614,13 @@ function showMenu(at: Tile, items: MenuItem[]) {
     menu.append(button)
   }
   menu.hidden = false
-  const { x, y } = centre(at)
-  const left = x + SIZE + menu.offsetWidth > cssWidth ? x - SIZE - menu.offsetWidth : x + SIZE
+  const tile = centre(at)
+  const x = tile.x * scale
+  const y = tile.y * scale
+  const hex = SIZE * scale
+  const left = x + hex + menu.offsetWidth > mapWidth * scale ? x - hex - menu.offsetWidth : x + hex
   menu.style.left = `${Math.max(0, left)}px`
-  menu.style.top = `${Math.max(0, Math.min(y - SIZE, cssHeight - menu.offsetHeight))}px`
+  menu.style.top = `${Math.max(0, Math.min(y - hex, mapHeight * scale - menu.offsetHeight))}px`
 }
 
 function hideMenu() {
@@ -949,6 +979,11 @@ canvas.addEventListener("mouseleave", () => {
 canvas.addEventListener("contextmenu", (ev) => {
   ev.preventDefault()
   back()
+})
+
+addEventListener("resize", () => {
+  sizeCanvas(true)
+  render()
 })
 
 document.addEventListener("keydown", (ev) => {
@@ -1552,7 +1587,7 @@ function startEditor() {
   editing = true
   document.body.classList.add("editing")
   hideHotSeatControls()
-  for (const el of [$("#funds"), endTurnButton, $("#online"), logList.parentElement!, $("aside > p.hint")]) el.hidden = true
+  for (const el of [$("#funds"), endTurnButton, $("#online"), $("#log-column"), $("#side > p.hint")]) el.hidden = true
   const link = $<HTMLAnchorElement>("#editor-link")
   link.hidden = false
   link.textContent = "Back to the game"
