@@ -29,6 +29,8 @@ Done means: the six worked examples in `03-data-tables.md` and the three distanc
 
 Done means: two people on different networks finish a match, including one of them closing the tab and coming back the next day. CPU time per command and commands per turn are measured and written into `04-multiplayer-architecture.md`.
 
+**Status: done** (2026-11-21, the owner's call). The measurements are in `04-multiplayer-architecture.md`, including CPU time on Cloudflare. The owner played and finished test matches on the deployed site; the full cross-network match resumed the next day was not run, and the owner accepted the milestone without it. Closing and reopening a seat, reconnecting after hibernation and a server restart, and finishing a match are covered by the server tests and browser checks.
+
 ## Milestone 3: full roster and logistics
 
 - [x] Fuel and ammo, daily fuel upkeep, crashes at zero fuel
