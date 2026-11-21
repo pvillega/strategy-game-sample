@@ -331,11 +331,11 @@ function drawTerrain(t: Tile) {
   ctx.stroke()
 }
 
-/** Draws a unit with its cell centred on (x, y). Odd seats face left, so two armies face each other. */
-function drawUnit(unit: Unit, x: number, y: number) {
+/** Draws a unit with its cell centred on (x, y). Odd seats face left unless told otherwise, so two armies face each other. */
+function drawUnit(unit: Unit, x: number, y: number, faceLeft = unit.owner % 2 === 1) {
   ctx.save()
   if (unit.submerged) ctx.globalAlpha *= 0.55
-  drawUnitIcon(ctx, unit.type, unit.owner, x, y, { faceLeft: unit.owner % 2 === 1, done: !unit.ready && unit.owner === state.activeSeat })
+  drawUnitIcon(ctx, unit.type, unit.owner, x, y, { faceLeft, done: !unit.ready && unit.owner === state.activeSeat })
   ctx.restore()
   ctx.font = "bold 11px system-ui"
   ctx.textAlign = "center"
@@ -389,6 +389,8 @@ function drawPath(path: Tile[]) {
 }
 
 function draw() {
+  const now = performance.now()
+  if (playback) advancePlayback(now)
   sizeCanvas()
   ctx.clearRect(0, 0, mapWidth, mapHeight)
   for (const t of allTiles()) drawTerrain(t)
@@ -421,17 +423,24 @@ function draw() {
     fillHex(mode.at, "rgb(255 255 255 / 35%)", 1)
   }
 
+  // The unit taking orders hops in place, two frames like a sprite sheet would give it.
+  const hop = MOTION && Math.floor(now / HOP_MS) % 2 === 0 ? -3 : 0
   const moving = mode.k === "actions" || mode.k === "target" || mode.k === "drop" ? mode : null
-  for (const unit of state.units) {
-    if (moving && unit.id === moving.unit.id) continue
-    if (!sees(unit)) continue
-    const { x, y } = centre(unit)
-    drawUnit(unit, x, y)
+  if (playback) {
+    drawPlayback(playback, now)
+  } else {
+    for (const unit of state.units) {
+      if (moving && unit.id === moving.unit.id) continue
+      if (!sees(unit)) continue
+      const { x, y } = centre(unit)
+      drawUnit(unit, x, y + (mode.k === "selected" && unit.id === mode.unit.id ? hop : 0))
+    }
   }
   if (moving) {
-    // The unit stands at the end of its planned move.
-    const { x, y } = centre(moving.path[moving.path.length - 1])
-    drawUnit(moving.unit, x, y)
+    // The unit stands at the end of its planned move, once it has walked there.
+    const walked = walk?.path === moving.path ? (now - walk.start) / STEP_MS : Infinity
+    const at = along(moving.path, walked, moving.unit.owner % 2 === 1)
+    drawUnit(moving.unit, at.x, at.y + hop, at.faceLeft)
   }
   if (mode.k === "drop") {
     ctx.globalAlpha = 0.6
@@ -442,12 +451,178 @@ function draw() {
     ctx.globalAlpha = 1
   }
   drawCaptures()
+  drawPops(now)
 
   if (hover) {
     hexPath(hover, 1)
     ctx.strokeStyle = "#fff"
     ctx.lineWidth = 2
     ctx.stroke()
+  }
+  scheduleFrame(now)
+}
+
+// ---- Motion ----
+// The sprites have one frame each, so they move as a whole: the unit taking orders hops, a unit walks
+// its path tile by tile, an attacker lunges at its target, and a unit that is hit or destroyed blinks.
+
+const MOTION = !matchMedia("(prefers-reduced-motion: reduce)").matches
+const HOP_MS = 400
+/** Time to walk one tile. */
+const STEP_MS = 90
+const HIT_MS = 380
+const DIE_MS = 360
+const POP_MS = 800
+
+/** The planned move being walked: the selected unit goes to the tile the player clicked before the order is given. */
+let walk: { path: Tile[]; start: number } | null = null
+
+type Step =
+  | { k: "move"; unit: Unit; path: Tile[]; ms: number }
+  /** The attacker lunges, unless the fog hides it (null); halfway through, the hit lands and the defender shows `hp`. */
+  | { k: "hit"; attacker: Unit | null; defender: Unit; hp: number; landed: boolean; ms: number }
+  | { k: "die"; unit: Unit; ms: number }
+
+/** Events being played back: the map shows `units`, which start as they were before the events and change step by step. */
+interface Playback {
+  units: Unit[]
+  steps: Step[]
+  /** When the first of `steps` began. */
+  start: number
+}
+let playback: Playback | null = null
+
+/** HP lost in a hit, rising from the top right of the unit that lost it. */
+let pops: { text: string; x: number; y: number; start: number }[] = []
+
+/**
+ * Where a unit is after walking `tiles` tiles of `path`, and which way it faces: toward the end of the path,
+ * since facing each step would turn it around on every row a straight path crosses.
+ */
+function along(path: Tile[], tiles: number, faceLeft: boolean) {
+  const from = centre(path[0])
+  const to = centre(path[path.length - 1])
+  if (to.x !== from.x) faceLeft = to.x < from.x
+  if (path.length < 2 || tiles <= 0) return { ...from, faceLeft }
+  const i = Math.min(Math.floor(tiles), path.length - 2)
+  const t = Math.min(1, tiles - i)
+  const a = centre(path[i])
+  const b = centre(path[i + 1])
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, faceLeft }
+}
+
+/**
+ * Starts playing back the moves, attacks, and losses among `events`, which turned `before` into `state`.
+ * `planned` says the player gave the order in this tab, so the unit has already walked its path.
+ */
+function play(events: GameEvent[], before: GameState, planned: boolean) {
+  playback = null
+  if (!MOTION) return
+  const seat = viewer()
+  const units = before.units.filter((u) => seat === null || unitVisible(before, seat, u)).map((u) => ({ ...u }))
+  const shown = (id: number) => units.find((u) => u.id === id)
+  const steps: Step[] = []
+  for (const e of events) {
+    if (e.e === "moved") {
+      let unit = shown(e.unit)
+      // Under fog the path holds only the tiles where the viewer saw the unit, so it may start at the edge of the fog.
+      const after = state.units.find((u) => u.id === e.unit)
+      if (!unit && after) units.push((unit = { ...after, col: e.path[0].col, row: e.path[0].row }))
+      if (unit && e.path.length > 1) steps.push({ k: "move", unit, path: e.path, ms: planned ? 0 : (e.path.length - 1) * STEP_MS })
+    } else if (e.e === "attacked") {
+      const attacker = e.attacker === null ? null : shown(e.attacker)
+      const defender = shown(e.defender)
+      if (attacker !== undefined && defender) steps.push({ k: "hit", attacker, defender, hp: e.hp, landed: false, ms: HIT_MS })
+    } else if (e.e === "destroyed") {
+      const unit = shown(e.unit)
+      if (unit) steps.push({ k: "die", unit, ms: DIE_MS })
+    }
+  }
+  if (steps.some((step) => step.ms > 0)) playback = { units, steps, start: performance.now() }
+}
+
+function land(step: Step & { k: "hit" }, now: number) {
+  const lost = shownHp(step.defender.hp) - shownHp(step.hp)
+  step.defender.hp = step.hp
+  step.landed = true
+  const { x, y } = centre(step.defender)
+  if (lost > 0) pops.push({ text: `−${lost}`, x: x + 14, y: y - 8, start: now })
+}
+
+/** Moves the playback on to the step in progress at `now`, and ends it after the last one. */
+function advancePlayback(now: number) {
+  const p = playback!
+  while (p.steps.length > 0 && now - p.start >= p.steps[0].ms) {
+    const step = p.steps.shift()!
+    p.start += step.ms
+    if (step.k === "move") {
+      Object.assign(step.unit, step.path[step.path.length - 1])
+      // A unit that boarded a transport, joined another, or went into the fog leaves the map where its path ends.
+      const stays = state.units.some((u) => u.id === step.unit.id) || p.steps.some((later) => (later.k === "hit" ? later.attacker === step.unit || later.defender === step.unit : later.unit === step.unit))
+      if (!stays) p.units = p.units.filter((u) => u !== step.unit)
+    }
+    else if (step.k === "hit" && !step.landed) land(step, now)
+    else if (step.k === "die") p.units = p.units.filter((u) => u !== step.unit)
+  }
+  const step = p.steps[0]
+  if (!step) playback = null
+  else if (step.k === "hit" && !step.landed && now - p.start >= step.ms / 2) land(step, now)
+}
+
+function drawPlayback(p: Playback, now: number) {
+  const step = p.steps[0]
+  const t = step.ms > 0 ? (now - p.start) / step.ms : 0
+  const blink = Math.floor(now / 60) % 2 === 0
+  for (const unit of p.units) {
+    let { x, y } = centre(unit)
+    let faceLeft = unit.owner % 2 === 1
+    if (step.k === "move" && unit === step.unit) {
+      ;({ x, y, faceLeft } = along(step.path, t * (step.path.length - 1), faceLeft))
+    } else if (step.k === "hit" && unit === step.attacker) {
+      // A lunge at a neighbour; a recoil from a shot at range.
+      const to = centre(step.defender)
+      const far = Math.hypot(to.x - x, to.y - y)
+      const reach = Math.sin(Math.PI * t) * (far > HEX_W * 1.5 ? -4 : 12)
+      faceLeft = to.x === x ? faceLeft : to.x < x
+      x += ((to.x - x) / far) * reach
+      y += ((to.y - y) / far) * reach
+    } else if (blink && ((step.k === "hit" && unit === step.defender && step.landed) || (step.k === "die" && unit === step.unit))) {
+      continue
+    }
+    drawUnit(unit, x, y, faceLeft)
+  }
+}
+
+function drawPops(now: number) {
+  pops = pops.filter((pop) => now - pop.start < POP_MS)
+  ctx.font = "bold 15px system-ui"
+  ctx.textAlign = "center"
+  ctx.lineWidth = 3
+  ctx.strokeStyle = "#111"
+  ctx.fillStyle = "#ffd75e"
+  for (const pop of pops) {
+    const age = (now - pop.start) / POP_MS
+    ctx.globalAlpha = 1 - age ** 3
+    ctx.strokeText(pop.text, pop.x, pop.y - age * 10)
+    ctx.fillText(pop.text, pop.x, pop.y - age * 10)
+  }
+  ctx.globalAlpha = 1
+}
+
+let cancelFrame = () => {}
+
+/** Draws again when the map has motion to show: every frame during a walk or a playback, at each hop while a unit takes orders. */
+function scheduleFrame(now: number) {
+  cancelFrame()
+  cancelFrame = () => {}
+  const planning = mode.k === "selected" || mode.k === "actions" || mode.k === "target" || mode.k === "drop"
+  const walking = planning && walk !== null && now - walk.start < (walk.path.length - 1) * STEP_MS
+  if (playback || pops.length > 0 || walking) {
+    const id = requestAnimationFrame(draw)
+    cancelFrame = () => cancelAnimationFrame(id)
+  } else if (MOTION && planning) {
+    const id = setTimeout(draw, HOP_MS - (now % HOP_MS))
+    cancelFrame = () => clearTimeout(id)
   }
 }
 
@@ -824,6 +999,7 @@ function run(command: Command) {
   full = result.state
   state = playerView(full, full.activeSeat)
   clearSelection()
+  playback = null
   if (full.settings.fog) {
     // Each seat keeps the log it would get online; the next player sees only theirs.
     full.players.forEach((_, seat) => {
@@ -842,6 +1018,8 @@ function run(command: Command) {
       if (text) addLog(text)
     }
   }
+  // The player at the screen watches what their seat saw of the order; a handover hides the map instead.
+  if (!handover) play(eventsFor(before, full, result.events, full.activeSeat), playerView(before, full.activeSeat), true)
   for (const e of result.events) {
     if (e.e === "turnStarted" && !handover) showBanner(`Day ${e.day} · ${SEAT_NAMES[e.seat]}'s turn`, SEAT_COLORS[e.seat])
   }
@@ -1035,6 +1213,8 @@ canvas.addEventListener("click", (ev) => {
     return
   }
   if (state.winner !== null || online?.waiting) return
+  // A click does not wait for the playback: it ends it and counts on the map as it now is.
+  playback = null
   switch (mode.k) {
     case "idle":
     case "inspect":
@@ -1045,6 +1225,7 @@ canvas.addEventListener("click", (ev) => {
       if (mode.reach.has(key(t)) && canEndOn(state, mode.unit, t)) {
         const path = pathTo(state, mode.reach, t)!
         menuOnMap = true
+        walk = MOTION && path.length > 1 ? { path, start: performance.now() } : null
         openActions(mode.unit, path)
       } else {
         selectAt(t)
@@ -1206,6 +1387,8 @@ function newMatch() {
   handoverPanel.hidden = true
   sizeCanvas()
   clearSelection()
+  playback = null
+  pops = []
   logList.replaceChildren()
   addLog(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(full.players[0].funds!)}`)
   seatLogs[0].push(`Day 1: ${SEAT_NAMES[0]}'s turn, income ${money(full.players[0].funds!)}`)
@@ -1313,6 +1496,7 @@ function receive(msg: ServerMessage<GameState>) {
       setMatch(msg.match)
       state = msg.view
       clearSelection()
+      playback = null
       $("#board").hidden = false
       addLog(first ? `Joined as ${SEAT_NAMES[msg.seat]}` : "Reconnected")
       if (first && state.winner === null) showBanner(`You are ${SEAT_NAMES[msg.seat]}`, SEAT_COLORS[msg.seat])
@@ -1321,11 +1505,14 @@ function receive(msg: ServerMessage<GameState>) {
     }
     case "events": {
       const before = state
+      // Events that answer this tab's own command; any others are another seat's orders.
+      const planned = o.waiting
       o.seq = msg.seq ?? -1
       o.waiting = false
       setMatch(msg.match)
       state = msg.view
       clearSelection()
+      play(msg.events, before, planned)
       for (const e of msg.events) {
         const text = describe(e, before)
         if (text) addLog(text)
@@ -1457,6 +1644,8 @@ function startReplay(start: GameState, log: LogEntry[], back: (() => void) | nul
   }
   replay = { states, events, log, step: 0, seat: null, timer: null, lines: new Map(), back, savedLog }
   clearSelection()
+  playback = null
+  pops = []
   handoverPanel.hidden = true
   $("#replay").hidden = false
   $("#replay-close").hidden = !back
