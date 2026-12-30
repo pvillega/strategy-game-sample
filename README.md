@@ -15,7 +15,7 @@ A turn-based strategy game for the browser, played on a hex grid in the style of
 
 There are 18 units across land, air and sea, with fuel, ammo, supply and transports. Submarines can dive out of sight. Fog of war is optional. The optional Doctrines unit set adds five drone-era units (Recon Drone, Bomber Drone, Drone Team, Naval Drone and Jammer) and gives each seat a Conventional or Drone doctrine that limits what it can build. Four starter maps come with the game: Coral Strait and Twin Rivers for two players, Tri Valley for three, and Four Corners for four.
 
-The game is unfinished in one important way: nobody has tuned the balance for hexes yet (see [Status](#status)). There is no computer opponent.
+The game is unfinished in one important way: nobody has playtested the balance yet (see [Status](#status)). There is no computer opponent.
 
 ## How a match works
 
@@ -34,6 +34,7 @@ pnpm --filter @game/server dev   # online matches: builds the client and runs th
 pnpm test                        # engine tests, and server tests inside the Workers runtime (Miniflare)
 pnpm typecheck
 pnpm maps --write                # regenerate maps/tri-valley.json and maps/four-corners.json from scripts/generate-maps.ts
+pnpm rules --write               # regenerate the damage tables in docs/specs/data from the weapon model in scripts/generate-rules.ts
 ```
 
 `pnpm dev` plays hot-seat on the maps in `maps/`. Its Vite server proxies `/api` to a running `wrangler dev`, so start the server too if you want to create online matches from it.
@@ -44,7 +45,7 @@ The server tests play scripted matches through the real Durable Object in Minifl
 
 The game is TypeScript in a pnpm monorepo. One pure rules engine runs in both the browser and the server, and each online match lives in its own Cloudflare Durable Object. Browsers talk to their match's Durable Object over a WebSocket through the Worker.
 
-- `packages/engine` holds the rules as pure functions over plain data. It loads `docs/specs/data/rules-v1.json`, and the caller passes in the luck rolls, so the same commands and rolls always produce the same game.
+- `packages/engine` holds the rules as pure functions over plain data. It loads `docs/specs/data/rules-v1.json`, whose damage table `scripts/generate-rules.ts` generates from a small weapon-and-armour model, and the caller passes in the luck rolls, so the same commands and rolls always produce the same game.
 - `packages/protocol` holds the command and event types shared by the engine and the clients.
 - `apps/web` is the Canvas client. At `/` it plays hot-seat and has a form to create an online match. At `/m/<matchId>#<seatToken>` it plays one seat of an online match. The editor is at `/editor` and replays are at `/r/<matchId>`.
 - `apps/server` is the Worker and the `MatchRoom` Durable Object, with SQLite storage, hibernating WebSockets and the turn deadline on an alarm. The server validates every command, rolls the luck and records it in the match log, and sends each seat only what that seat can see. The room logic in `src/room.ts` has no Cloudflare types.
@@ -61,11 +62,11 @@ The game runs on the Cloudflare Workers Free plan. To deploy your own copy, log 
 
 ## Status
 
-Milestones 1 to 6 of the [roadmap](docs/specs/05-roadmap.md) are built: the engine and land game, online matches, the full roster with logistics, fog of war, drones and doctrines, and maps with up to four players. What remains is playtesting. The unit numbers were tuned for square grids, where the same movement and range reach fewer tiles, and the drone units and the three- and four-player maps have not been played enough to balance them.
+Milestones 1 to 6 of the [roadmap](docs/specs/05-roadmap.md) are built: the engine and land game, online matches, the full roster with logistics, fog of war, drones and doctrines, and maps with up to four players. What remains is playtesting. The unit numbers are set for the hex grid, where a given movement or range reaches half again as many tiles as on squares, but nobody has played enough matches to balance them, the drone units, or the three- and four-player maps.
 
 ## Credits and trademarks
 
-The starting unit costs, movement, terrain and damage numbers come from the [Advance Wars By Web wiki](https://awbw.fandom.com/)'s data tables. The unit names, sprites, maps and code are this project's own.
+The rules follow the structure of Advance Wars, as documented by the [Advance Wars By Web wiki](https://awbw.fandom.com/). The unit names, numbers, sprites, maps and code are this project's own.
 
 This is a fan-made game. It is not affiliated with or endorsed by Nintendo or Intelligent Systems. Advance Wars, Famicom Wars and Game Boy Wars are trademarks of Nintendo.
 

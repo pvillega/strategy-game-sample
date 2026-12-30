@@ -15,7 +15,7 @@ Reasons to add it:
 What it costs:
 
 - Five units, three rules, and one match setting. The message protocol does not change.
-- 75 new damage values, none of them played.
+- 76 new damage values, none of them played.
 - One asymmetric matchup to balance, on a hex grid whose own balance is still untested.
 
 So the base game ships first, drones come in milestone 5, and mirror matches (both players on the same doctrine) are played before mixed ones.
@@ -47,10 +47,10 @@ One point shapes the faction design: both armies use drones at scale. Ukraine fo
 | NDR | Naval Drone | ship | Port | 6000 | 7 | sea | 2 | 1 | itself | 40 | 1 | One-way; jammable; can attack a submerged Submarine |
 | JAM | Jammer | vehicle | Factory | 6000 | 5 | tires | 2 | – | – | 50 | 0 | Jams enemy drone attacks within 2 hexes |
 
-- **Recon Drone.** Compare the Scout: 4,000, vision 5, wheeled, armed. The Recon Drone is cheaper and flies over anything, but is unarmed and falls out of the sky after a few turns without resupply.
+- **Recon Drone.** Compare the Scout: 3,500, vision 4, wheeled, armed. The Recon Drone is cheaper and flies over anything, but is unarmed and falls out of the sky after a few turns without resupply.
 - **Bomber Drone.** A cheaper, weaker Gunship that needs no Airport. It hits foot units and vehicles only.
-- **Drone Team.** An indirect unit like Artillery (6,000, range 2–3): it attacks only if it has not moved, and is never counterattacked. It walks, so it can stand on Mountains and ride in a Supply Truck or Transport Heli. It has four shots before it needs resupply, and it dies like Infantry. Range 2–4 covers 54 hex tiles against Artillery's 30.
-- **Naval Drone.** A cheap answer to big ships: 70 base damage to a Battleship that costs 28,000. It is weak against Cruisers and is the Drone doctrine's only way to hit a submerged Submarine.
+- **Drone Team.** An indirect unit like Artillery (6,500, range 2–3): it attacks only if it has not moved, and is never counterattacked. It walks, so it can stand on Mountains and ride in a Supply Truck or Transport Heli. It has four shots before it needs resupply, and it dies like Infantry. Range 2–4 covers 54 hex tiles against Artillery's 30.
+- **Naval Drone.** A cheap answer to big ships: 80 base damage to a Battleship that costs 26,000. A Cruiser barely scratches it (25), and it is the Drone doctrine's only way to hit a submerged Submarine.
 - **Jammer.** An unarmed truck. Its radius of 2 covers 19 tiles including its own.
 
 ## New rules
@@ -140,32 +140,32 @@ For each enemy unit, this is the highest base damage any unit of the attacking d
 
 | Doctrine attacking | Enemy unit | Best base damage | Dealt by |
 | --- | --- | ---: | --- |
-| Drone | Heavy Tank | 45 | Artillery |
-| Drone | Cruiser | 65 | Artillery |
-| Drone | Light Tank | 70 | Artillery |
-| Drone | Submarine | 70 | Naval Drone |
-| Conventional | Landing Ship | 95 | Submarine |
-| Conventional | Naval Drone | 95 | Submarine |
-| Conventional | Scout | 105 | Heavy Tank |
-| Conventional | Supply Truck | 105 | Heavy Tank |
+| Drone | Heavy Tank | 40 | Artillery |
+| Drone | Light Tank | 60 | Artillery |
+| Drone | Flak Tank | 60 | Artillery |
+| Drone | Cruiser | 65 | Naval Drone |
+| Conventional | Light Tank | 90 | Bomber |
+| Conventional | Flak Tank | 90 | Bomber |
+| Conventional | Landing Ship | 90 | Bomber, Submarine, Battleship |
+| Conventional | Naval Drone | 90 | Bomber, Submarine, Battleship |
 
-As drafted, the Drone doctrine's answers are weaker across the board: its best hit on a Heavy Tank is 45, while the Conventional doctrine has a unit that does 95 or more to everything the Drone doctrine fields. The Drone doctrine has to win on price, on information under fog, and on forcing the opponent to buy Flak Tanks and Jammers. Whether that is enough is the first thing to playtest.
+As drafted, the Drone doctrine's answers are weaker across the board: its best hit on a Heavy Tank is 40, while the Conventional doctrine has a unit that does 90 or more to everything the Drone doctrine fields. The Drone doctrine has to win on price, on information under fog, and on forcing the opponent to buy Flak Tanks and Jammers. Whether that is enough is the first thing to playtest.
 
 ## Damage
 
-No value below was chosen freehand. Each is derived from a base unit, so the table can be regenerated when the base numbers change.
+These values come from the weapon-and-armour model in `03-data-tables.md`, which `scripts/generate-rules.ts` also uses for the base units, so the tables can be regenerated when the model changes.
 
-- **Taking damage.** Recon Drone and Bomber Drone take what a Transport Heli takes, except that SAM Launchers and Fighters cannot target them. A Drone Team takes what Infantry takes. A Jammer takes what a SAM Launcher takes. A Naval Drone takes what the source game's small transport boat (the Black Boat, not in our roster) takes, from the AWBW wiki `Module:UnitDmg/data`.
-- **Dealing damage.** A Drone Team deals 80% of Artillery's value, a Bomber Drone 80% of the Gunship's better weapon, both against foot units and vehicles only. A Naval Drone deals 130% of the Submarine's value against ships. Results are rounded to the nearest 5.
+- **Taking damage.** Recon Drone and Bomber Drone are hit as the drone armour class: only rifles, machine guns, anti-air guns, and naval anti-air can hit them, so SAM Launchers and Fighters cannot. A Drone Team is hit as a soft target, like Infantry. A Jammer is hit as a light vehicle, like a SAM Launcher. A Naval Drone is hit as a boat, like a Landing Ship.
+- **Dealing damage.** A Drone Team deals 80% of Artillery's howitzer, a Bomber Drone 80% of the better of the Gunship's two weapons, both against foot units and vehicles only. A Naval Drone deals 130% of the Submarine's torpedo against ships. Results are rounded as in the model.
 - No drone unit can attack a Recon Drone, Bomber Drone, or Naval Drone.
 
 ### Dealt by the new units
 
 | Attacker ↓ / Defender → | INF | BZK | SCT | SUP | LTK | HTK | ART | RKT | FLK | SAM | LSH | CRU | SUB | BSH | DTM | JAM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| DTM | 70 | 70 | 65 | 55 | 55 | 35 | 60 | 65 | 60 | 65 | – | – | – | – | 70 | 65 |
-| BDR | 60 | 60 | 45 | 50 | 45 | 20 | 50 | 50 | 20 | 50 | – | – | – | – | 60 | 50 |
-| NDR | – | – | – | – | – | – | – | – | – | – | 125 | 35 | 70 | 70 | – | – |
+| BDR | 55 | 55 | 50 | 50 | 35 | 15 | 50 | 50 | 35 | 50 | – | – | – | – | 55 | 50 |
+| DTM | 70 | 70 | 60 | 60 | 50 | 30 | 60 | 60 | 50 | 60 | – | – | – | – | 70 | 60 |
+| NDR | – | – | – | – | – | – | – | – | – | – | 115 | 65 | 70 | 80 | – | – |
 
 ### Taken by the new units
 
@@ -173,21 +173,21 @@ No value below was chosen freehand. Each is derived from a base unit, so the tab
 
 | Attacker ↓ / Defender → | RDR | BDR | DTM | NDR | JAM |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| INF | 30 | 30 | 55 | – | 25 |
-| BZK | –/35 | –/35 | –/65 | – | 85/35 |
-| SCT | 35 | 35 | 70 | – | 28 |
-| LTK | –/40 | –/40 | –/75 | 10 | 85/30 |
-| HTK | –/45 | –/45 | –/105 | 35 | 105/35 |
-| ART | – | – | 90 | 55 | 80 |
-| RKT | – | – | 95 | 60 | 90 |
-| FLK | 120 | 120 | 105 | – | 55 |
-| GUN | –/95 | –/95 | –/75 | 25 | 65/35 |
-| BMR | – | – | 110 | 95 | 105 |
-| CRU | –/115 | –/115 | – | 25 | – |
-| SUB | – | – | – | 95 | – |
-| BSH | – | – | 95 | 95 | 90 |
-| BDR | – | – | 60 | – | 50 |
-| DTM | – | – | 70 | – | 65 |
+| INF | 25 | 25 | 50 | – | 15 |
+| BZK | –/30 | –/30 | –/60 | 15 | 75/25 |
+| SCT | 35 | 35 | 65 | – | 30 |
+| LTK | –/35 | –/35 | –/70 | 15 | 70/30 |
+| HTK | –/40 | –/40 | –/85 | 20 | 100/35 |
+| ART | – | – | 85 | 55 | 75 |
+| RKT | – | – | 95 | 65 | 85 |
+| FLK | 120 | 120 | 95 | – | 45 |
+| GUN | –/35 | –/35 | –/70 | 35 | 60/30 |
+| BMR | – | – | 100 | 90 | 100 |
+| CRU | –/110 | –/110 | – | 25 | – |
+| SUB | – | – | – | 90 | – |
+| BSH | – | – | 90 | 90 | 85 |
+| BDR | – | – | 55 | – | 50 |
+| DTM | – | – | 70 | – | 60 |
 
 ### Worked examples
 
@@ -195,10 +195,10 @@ Computed with the formula in `02-game-rules.md`. With `defense` at 100 it is `(b
 
 | Attacker (100 HP) | Defender (100 HP) | Defender terrain | Base | Attack | Damage at luck 0 | Damage at luck 9 | Note |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Drone Team | Light Tank | Plains | 55 | 100 | 49 | 57 | Not jammed |
-| Drone Team | Light Tank | Plains | 55 | 50 | 24 | 32 | Target within 2 hexes of its owner's Jammer |
-| Bomber Drone | Infantry | City | 60 | 100 | 42 | 48 | Not jammed |
-| Naval Drone | Battleship | Sea | 70 | 100 | 70 | 79 | The Naval Drone is destroyed |
+| Drone Team | Light Tank | Plains | 50 | 100 | 45 | 53 | Not jammed |
+| Drone Team | Light Tank | Plains | 50 | 50 | 22 | 30 | Target within 2 hexes of its owner's Jammer |
+| Bomber Drone | Infantry | City | 55 | 100 | 44 | 51 | Not jammed |
+| Naval Drone | Battleship | Sea | 80 | 100 | 80 | 89 | The Naval Drone is destroyed |
 | Flak Tank | Bomber Drone | Woods | 120 | 100 | 120 | 129 | Air unit, so Woods gives no stars |
 
 ## Alternatives

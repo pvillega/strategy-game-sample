@@ -38,7 +38,7 @@ Done means: two people on different networks finish a match, including one of th
 - [x] Transports: load, unload, cargo lost with the transport
 - [x] Air units and Airports; sea units, Ports, Shoals, Reefs; Submarine dive and surface
 - [x] SAM Launcher, Gunship, Fighter, Bomber, Cruiser, Battleship, Landing Ship, Transport Heli
-- [ ] Review move, range, and vision numbers against playtests on the hex grid, and update `data/rules-v1.json`
+- [ ] Playtest the move, range, and vision numbers set for the hex grid, and update `data/rules-v1.json`
 
 Done means: all 18 units are buildable and every row of the damage table is reachable in play.
 

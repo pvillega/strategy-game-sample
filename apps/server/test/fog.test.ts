@@ -185,14 +185,15 @@ function nextCommand(v: GameState, seat: number, sentries: number[]): Command {
 describe("fog of war online", () => {
   it("never sends a seat an enemy unit, funds, or counts outside its vision across a scripted match", async () => {
     const { matchId, tokens } = await createMatch({ type: "byTurn", map: "Coral Strait", fog: true })
-    // Blue sentries hold Woods and the road on Red's way to Blue's HQ, where Red's longer moves run past its vision.
+    // Blue sentries hold Woods and the road on Red's way to Blue's HQ, where Red's longer moves run past its vision,
+    // and the Woods at (7,0) beside Red's Airport, which units leaving it run into.
     const SENTRY_TILES: Tile[] = [
       { col: 18, row: 5 }, { col: 14, row: 2 }, { col: 15, row: 1 }, { col: 12, row: 3 }, { col: 9, row: 1 }, { col: 19, row: 3 },
-      { col: 18, row: 7 }, { col: 18, row: 8 }, { col: 17, row: 9 }, { col: 17, row: 10 }, { col: 16, row: 11 },
+      { col: 18, row: 7 }, { col: 18, row: 8 }, { col: 17, row: 9 }, { col: 17, row: 10 }, { col: 16, row: 11 }, { col: 7, row: 0 },
     ]
     const sentries = SENTRY_TILES.map((_, i) => 9001 + i)
     await editState(matchId, (s) => {
-      SENTRY_TILES.forEach((t, i) => s.units.push({ id: sentries[i], type: "INF", owner: 1, ...t, hp: 100, fuel: 99, ammo: null, ready: true }))
+      SENTRY_TILES.forEach((t, i) => s.units.push({ id: sentries[i], type: "INF", owner: 1, ...t, hp: 100, fuel: 60, ammo: null, ready: true }))
       s.players[1].hadUnit = true
       // Luck off makes the match the same every run, so it reliably reaches its ambushes.
       s.settings.luck = false
@@ -267,7 +268,7 @@ describe("fog of war online", () => {
     expect(log).toHaveLength(step)
     const snapshot = await runInDurableObject(stub(matchId), (_, state) => state.storage.sql.exec("SELECT state FROM snapshot").one().state as string)
     const start = createGame(coralStrait as MapFile, { fog: true })
-    SENTRY_TILES.forEach((t, i) => start.units.push({ id: sentries[i], type: "INF", owner: 1, ...t, hp: 100, fuel: 99, ammo: null, ready: true }))
+    SENTRY_TILES.forEach((t, i) => start.units.push({ id: sentries[i], type: "INF", owner: 1, ...t, hp: 100, fuel: 60, ammo: null, ready: true }))
     start.players[1].hadUnit = true
     start.settings.luck = false
     const states: GameState[] = [start]
@@ -353,8 +354,8 @@ describe("fog of war online", () => {
     // Red's Light Tank on its Factory at (5,2); Blue's Infantry two tiles east in Woods, hidden from it.
     await editState(matchId, (s) => {
       s.tiles[2 * s.width + 7] = "woods"
-      s.units.push({ id: 20, type: "LTK", owner: 0, col: 5, row: 2, hp: 100, fuel: 70, ammo: 9, ready: true })
-      s.units.push({ id: 21, type: "INF", owner: 1, col: 7, row: 2, hp: 100, fuel: 99, ammo: null, ready: true })
+      s.units.push({ id: 20, type: "LTK", owner: 0, col: 5, row: 2, hp: 100, fuel: 60, ammo: 8, ready: true })
+      s.units.push({ id: 21, type: "INF", owner: 1, col: 7, row: 2, hp: 100, fuel: 60, ammo: null, ready: true })
     })
     const red = await seat(matchId, tokens[0])
     const blue = await seat(matchId, tokens[1])
@@ -379,8 +380,8 @@ describe("fog of war online", () => {
     // Submarine on Red's Port at (9,5). Red has no other units, so it sees neither.
     await editState(matchId, (s) => {
       s.tiles.splice(1 * s.width + 9, 3, "woods", "plains", "plains")
-      s.units.push({ id: 20, type: "LTK", owner: 0, col: 11, row: 1, hp: 100, fuel: 70, ammo: 9, ready: true })
-      s.units.push({ id: 21, type: "INF", owner: 1, col: 9, row: 1, hp: 100, fuel: 99, ammo: null, ready: true })
+      s.units.push({ id: 20, type: "LTK", owner: 0, col: 11, row: 1, hp: 100, fuel: 60, ammo: 8, ready: true })
+      s.units.push({ id: 21, type: "INF", owner: 1, col: 9, row: 1, hp: 100, fuel: 60, ammo: null, ready: true })
       s.units.push({ id: 22, type: "SUB", owner: 1, col: 9, row: 5, hp: 100, fuel: 60, ammo: 6, ready: true, submerged: true })
       s.players[0].funds = 0
     })
@@ -414,9 +415,9 @@ describe("fog of war online", () => {
     // their ids, and a Red Infantry between them that sees both.
     await editState(matchId, (s) => {
       s.units = [
-        { id: 70, serial: 1, type: "INF", owner: 1, col: 17, row: 13, hp: 50, fuel: 99, ammo: null, ready: true },
-        { id: 60, serial: 2, type: "INF", owner: 1, col: 14, row: 12, hp: 50, fuel: 99, ammo: null, ready: true },
-        { id: 50, serial: 3, type: "INF", owner: 0, col: 16, row: 12, hp: 100, fuel: 99, ammo: null, ready: true },
+        { id: 70, serial: 1, type: "INF", owner: 1, col: 17, row: 13, hp: 50, fuel: 60, ammo: null, ready: true },
+        { id: 60, serial: 2, type: "INF", owner: 1, col: 14, row: 12, hp: 50, fuel: 60, ammo: null, ready: true },
+        { id: 50, serial: 3, type: "INF", owner: 0, col: 16, row: 12, hp: 100, fuel: 60, ammo: null, ready: true },
       ]
       s.players[1].funds = 10_000
     })

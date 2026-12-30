@@ -1,8 +1,8 @@
 # 02 · Game rules (v1)
 
-These are the rules the engine implements. They follow Advance Wars as documented by the AWBW wiki (see `01-research.md`), without commanders or weather, played on the six-direction grid of Game Boy Wars instead of squares. Where a rule is this project's own choice, it is marked **Decision**.
+These are the rules the engine implements. Their structure follows Advance Wars as documented by the AWBW wiki (see `01-research.md`), without commanders or weather, played on the six-direction grid of Game Boy Wars instead of squares. Where a rule is this project's own choice, it is marked **Decision**.
 
-All numbers for units, terrain, and damage are in `03-data-tables.md` and `data/rules-v1.json`.
+All numbers for units, terrain, and damage are this project's own and are in `03-data-tables.md` and `data/rules-v1.json`.
 
 ## Match setup
 
@@ -130,7 +130,7 @@ The moving unit merges into the stationary one. HP, fuel, and ammo add up and ar
 
 ### Submarine
 
-A submerged Submarine burns 5 fuel per day instead of 1, can be seen only by enemy units adjacent to it (with or without fog), and can be attacked only by Cruisers and Submarines. It attacks normally.
+A submerged Submarine burns 4 fuel per day instead of 1, can be seen only by enemy units adjacent to it (with or without fog), and can be attacked only by Cruisers and Submarines. It attacks normally.
 
 ## Combat
 
@@ -208,25 +208,25 @@ When the turn deadline passes, the server ends the turn for the player; the firs
 
 ## What the hex grid changes
 
-The unit numbers come from a square-grid game. Costs, HP, the damage table, terrain costs, fuel, and ammo do not depend on the grid and carry over unchanged. Move, range, and vision are now counted in hexes, and the same number reaches half again as many tiles.
+A hex radius reaches half again as many tiles as the same radius on a square grid, so a hex radius about 0.8 times as long reaches as many tiles as the square one. The unit table in `03-data-tables.md` is set with this in mind: the fastest ground unit moves 6, long ranges stop at 4 or 5, and most units see 2 to 4 tiles. Costs, HP, damage, terrain costs, fuel, and ammo do not depend on the grid.
 
 | Reach, not counting the unit's own tile | Square grid | Hex grid |
 | --- | ---: | ---: |
 | Adjacent tiles | 4 | 6 |
 | Move 3 over cost-1 terrain | 24 | 36 |
-| Move 6 over cost-1 terrain | 84 | 126 |
+| Move 5 over cost-1 terrain | 60 | 90 |
 | Range 2–3 (Artillery) | 20 | 30 |
-| Range 3–5 (Rocket Launcher, SAM Launcher) | 48 | 72 |
-| Range 2–6 (Battleship) | 80 | 120 |
-| Vision 5 (Scout) | 60 | 90 |
+| Range 3–4 (Rocket Launcher, SAM Launcher) | 28 | 42 |
+| Range 2–5 (Battleship) | 56 | 84 |
+| Vision 4 (Scout) | 40 | 60 |
 
 What to expect in play:
 
 - A unit can be attacked from six sides instead of four, so concentrated attacks destroy units faster.
 - Every tile has six ways in, so one unit or a short line of units blocks less, and flanking is easier.
-- Indirect units and fog-of-war scouts cover 50% more ground for the same price.
+- Indirect units and fog-of-war scouts cover more ground per point of range or vision than on squares.
 
-**Decision:** v1 keeps the source numbers unchanged and tunes after playtests, because guessing corrections without play is worse than a known baseline. The first numbers to revisit are indirect ranges and vision.
+**Decision:** v1 sets move, range, and vision short for the hex grid before any playtest. The first numbers to revisit after playtests are indirect ranges and vision.
 
 ## Left out of v1
 

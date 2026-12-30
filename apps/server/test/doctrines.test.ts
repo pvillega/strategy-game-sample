@@ -17,7 +17,7 @@ const JAMMER_ID = 7777
 const PLACED: Unit[] = [
   { id: 101, type: "RDR", owner: 0, col: 8, row: 1, hp: 100, fuel: 30, ammo: null, ready: true },
   { id: 102, type: "DTM", owner: 0, col: 8, row: 4, hp: 100, fuel: 99, ammo: 4, ready: true },
-  { id: 201, type: "LTK", owner: 1, col: 11, row: 4, hp: 100, fuel: 70, ammo: 9, ready: true },
+  { id: 201, type: "LTK", owner: 1, col: 11, row: 4, hp: 100, fuel: 60, ammo: 8, ready: true },
   { id: JAMMER_ID, type: "JAM", owner: 1, col: 13, row: 4, hp: 100, fuel: 50, ammo: null, ready: true },
   { id: 202, type: "RDR", owner: 1, col: 13, row: 9, hp: 100, fuel: 30, ammo: null, ready: true },
 ]
@@ -92,9 +92,9 @@ describe("doctrines online", () => {
     // Red's Recon Drone sees Blue's tank 4 hexes away but not the Jammer 6 away.
     expect(views[0].units.map((u) => u.id)).toContain(201)
     expect(views[0].units.map((u) => u.id)).not.toContain(JAMMER_ID)
-    // The Drone Team's attack is jammed: 55 base, attack 50, Light Tank on plains, luck off.
+    // The Drone Team's attack is jammed: 50 base, attack 50, Light Tank on plains, luck off.
     const shot = await play(0, { c: "order", unit: 102, path: [{ col: 8, row: 4 }], action: { a: "attack", target: { col: 11, row: 4 } } })
-    expect(typeof shot !== "string" && shot.events).toEqual([{ e: "attacked", attacker: 102, defender: 201, damage: 24, hp: 76, counter: false }])
+    expect(typeof shot !== "string" && shot.events).toEqual([{ e: "attacked", attacker: 102, defender: 201, damage: 22, hp: 78, counter: false }])
     // The Recon Drone lands on a neutral City, and Red builds only its doctrine's units.
     expect(await play(0, { c: "order", unit: 101, path: [{ col: 8, row: 1 }, { col: 7, row: 1 }], action: { a: "wait" } })).not.toBeTypeOf("string")
     expect(await play(0, { c: "build", at: { col: 5, row: 2 }, type: "HTK" })).toBe("Unit type HTK is not available")

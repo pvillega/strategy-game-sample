@@ -108,7 +108,7 @@ describe("three and four seats online", () => {
     const { matchId, tokens } = await createMatch({ type: "byTurn", map: "Tri Valley", fog: true })
     // A Red Infantry on Blue's HQ (14,2) with 10 capture points left; Blue's Infantry stands at (13,4).
     const setUp = (s: GameState) => {
-      s.units.push({ id: 500, type: "INF", owner: 0, col: 14, row: 2, hp: 100, fuel: 99, ammo: null, ready: true })
+      s.units.push({ id: 500, type: "INF", owner: 0, col: 14, row: 2, hp: 100, fuel: 60, ammo: null, ready: true })
       s.players[0].hadUnit = true
       s.properties.find((p) => p.col === 14 && p.row === 2)!.capture = 10
     }

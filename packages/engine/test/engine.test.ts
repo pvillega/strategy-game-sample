@@ -123,12 +123,12 @@ describe("hex grid", () => {
 describe("combat formula", () => {
   // The worked examples table in 03-data-tables.md.
   it.each([
-    ["LTK", 100, "INF", 100, "city", 52, 58],
-    ["INF", 48, "LTK", 100, "road", 2, 7],
-    ["ART", 100, "HTK", 100, "woods", 36, 43],
-    ["INF", 100, "INF", 100, "mountain", 33, 38],
-    ["BMR", 100, "INF", 100, "plains", 99, 107],
-    ["FLK", 100, "GUN", 100, "woods", 120, 129],
+    ["LTK", 100, "INF", 100, "city", 56, 63],
+    ["INF", 44, "LTK", 100, "road", 2, 7],
+    ["ART", 100, "HTK", 100, "woods", 32, 39],
+    ["INF", 100, "INF", 100, "mountain", 35, 41],
+    ["BMR", 100, "INF", 100, "plains", 90, 98],
+    ["FLK", 100, "GUN", 100, "woods", 110, 119],
   ])("%s (%i) against %s (%i) on %s", (attacker, attackerHp, defender, defenderHp, terrain, luck0, luck9) => {
     const a = { type: attacker, hp: attackerHp }
     const d = { type: defender, hp: defenderHp }
@@ -137,7 +137,7 @@ describe("combat formula", () => {
   })
 
   it("falls back to the secondary weapon when out of ammo", () => {
-    // Light Tank against Light Tank: primary 55, secondary 6.
+    // Light Tank against Light Tank: primary 50, secondary 6.
     expect(combatDamage({ type: "LTK", hp: 100, ammo: 0 }, { type: "LTK", hp: 100 }, "road", 0)).toBe(6)
     expect(combatDamage({ type: "ART", hp: 100, ammo: 0 }, { type: "INF", hp: 100 }, "road", 0)).toBeNull()
   })
@@ -272,12 +272,12 @@ describe("turns and orders", () => {
 
   it("validates move paths against terrain cost, enemies, and adjacency", () => {
     const s = createGame(testMap())
-    const scout = place(s, "SCT", 0, 1, 2) // 8 MP, tires: plains cost 2
+    const scout = place(s, "SCT", 0, 1, 2) // 6 MP, tires: plains cost 2
     place(s, "INF", 1, 3, 2)
     const order = (path: [number, number][]) =>
       validate(s, 0, { c: "order", unit: scout.id, path: path.map(([col, row]) => ({ col, row })), action: { a: "wait" } })
-    expect(order([[1, 2], [1, 3], [1, 4], [1, 5], [1, 6]])).toBeNull()
-    expect(order([[1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [1, 7]])).toMatch(/costs more/)
+    expect(order([[1, 2], [1, 3], [1, 4], [1, 5]])).toBeNull()
+    expect(order([[1, 2], [1, 3], [1, 4], [1, 5], [1, 6]])).toMatch(/costs more/)
     expect(order([[1, 2], [2, 2], [3, 2], [4, 2]])).toMatch(/enemy/)
     expect(order([[1, 2], [1, 4]])).toMatch(/adjacent/)
   })
@@ -291,12 +291,12 @@ describe("turns and orders", () => {
       { c: "order", unit: tank.id, path: [{ col: 4, row: 2 }, { col: 4, row: 3 }], action: { a: "attack", target: { col: 4, row: 4 } } },
       [0, 0],
     )
-    // Worked examples 1 and 2: 52 damage, then the 48 HP Infantry hits back for 2 against a tank on plains (1 star).
+    // Worked examples 1 and 2: 56 damage, then the 44 HP Infantry hits back for 2 against a tank on plains (1 star).
     // On plains the counter is floor(5 × 5 × (100 − 1 × 10) / 1000) = 2.
-    expect(events.filter((e) => e.e === "attacked").map((e) => e.e === "attacked" && e.damage)).toEqual([52, 2])
-    expect(state.units.find((u) => u.id === inf.id)!.hp).toBe(48)
+    expect(events.filter((e) => e.e === "attacked").map((e) => e.e === "attacked" && e.damage)).toEqual([56, 2])
+    expect(state.units.find((u) => u.id === inf.id)!.hp).toBe(44)
     // The tank fires its machine gun at Infantry, which spends no ammo; the Infantry's rifle never runs out.
-    expect(state.units.find((u) => u.id === tank.id)).toMatchObject({ hp: 98, ammo: 9, ready: false })
+    expect(state.units.find((u) => u.id === tank.id)).toMatchObject({ hp: 98, ammo: 8, ready: false })
   })
 
   it("does not let indirect units move and fire, or fire at adjacent units", () => {
@@ -375,9 +375,9 @@ describe("turns and orders", () => {
     place(s, "LTK", 0, 2, 0, 48) // on seat 0's Factory, shows 5
     s.players[0].funds = 0
     s = apply(s, { c: "endTurn" }).state
-    // Income 2,000; +20 HP to 68 shows 7, costing 2 × 700 = 1,400.
+    // Income 2,000; +20 HP to 68 shows 7, costing 2 × 750 = 1,500.
     expect(s.units[0].hp).toBe(68)
-    expect(s.players[0].funds).toBe(600)
+    expect(s.players[0].funds).toBe(500)
   })
 
   it("joins two damaged units of the same type and refunds HP over 100", () => {
@@ -389,7 +389,7 @@ describe("turns and orders", () => {
     const { state } = apply(s, { c: "order", unit: a.id, path: [{ col: 1, row: 3 }, { col: 2, row: 3 }], action: { a: "join" } })
     expect(state.units).toHaveLength(1)
     expect(state.units[0]).toMatchObject({ id: b.id, hp: 100, ready: false })
-    expect(state.players[0].funds).toBe(1400) // 25 HP over: 2 × 10% of 7,000
+    expect(state.players[0].funds).toBe(1500) // 25 HP over: 2 × 10% of 7,500
   })
 
   it("builds land units at an owned, empty Factory", () => {
@@ -410,7 +410,7 @@ describe("fuel, ammo, and supply", () => {
     const s = createGame(testMap())
     setTiles(s, "sea", [[6, 3], [6, 2]])
     const fighter = place(s, "FTR", 0, 1, 3)
-    fighter.fuel = 5
+    fighter.fuel = 4
     const heli = place(s, "THL", 0, 2, 3)
     heli.fuel = 2
     const cargo = carry(s, heli, "INF")
@@ -430,7 +430,7 @@ describe("fuel, ammo, and supply", () => {
       { e: "destroyed", unit: cargo.id, reason: "transport" },
     ])
     const fuel = (u: Unit) => findUnit(state, u.id)?.fuel
-    expect([fuel(gunship), fuel(sub), fuel(cruiser), fuel(tank)]).toEqual([8, 5, 9, 10])
+    expect([fuel(gunship), fuel(sub), fuel(cruiser), fuel(tank)]).toEqual([8, 6, 9, 10])
     expect(findUnit(state, cargo.id)).toBeUndefined()
   })
 
@@ -449,7 +449,7 @@ describe("fuel, ammo, and supply", () => {
     const result = apply(s, order(truck, [[3, 3]], { a: "supply" }))
     expect(result.events).toContainEqual({ e: "supplied", unit: truck.id, units: [tank.id] })
     s = result.state
-    expect(findUnit(s, tank.id)).toMatchObject({ ammo: 9, fuel: 70, hp: 50 })
+    expect(findUnit(s, tank.id)).toMatchObject({ ammo: 8, fuel: 60, hp: 50 })
     expect(findUnit(s, far.id)!.ammo).toBe(0)
 
     // Start of turn: the Bazooka next to the truck is refilled but not repaired; the Fighter on a
@@ -463,7 +463,7 @@ describe("fuel, ammo, and supply", () => {
     const gunship = carry(s, cruiser, "GUN")
     gunship.ammo = 0
     s = endTurns(s, 2).state
-    expect(findUnit(s, bazooka.id)).toMatchObject({ ammo: 3, hp: 50 })
+    expect(findUnit(s, bazooka.id)).toMatchObject({ ammo: 4, hp: 50 })
     expect(findUnit(s, fighter.id)!.ammo).toBe(0)
     expect(findUnit(s, gunship.id)!.ammo).toBe(6)
   })
@@ -480,10 +480,10 @@ describe("fuel, ammo, and supply", () => {
     Object.assign(neutral, { ammo: 0, fuel: 20 })
     s.players[0].funds = 100000
     s = endTurns(s, 2).state
-    // Refilled to 99 with no upkeep; repaired 20 HP for 2 × 2,200.
-    expect(findUnit(s, bomber.id)).toMatchObject({ ammo: 9, fuel: 99, hp: 70 })
-    // A neutral Airport services nothing: 5 upkeep, no refill or repair.
-    expect(findUnit(s, neutral.id)).toMatchObject({ ammo: 0, fuel: 15, hp: 50 })
+    // Refilled to 80 with no upkeep; repaired 20 HP for 2 × 2,100.
+    expect(findUnit(s, bomber.id)).toMatchObject({ ammo: 5, fuel: 80, hp: 70 })
+    // A neutral Airport services nothing: 4 upkeep, no refill or repair.
+    expect(findUnit(s, neutral.id)).toMatchObject({ ammo: 0, fuel: 16, hp: 50 })
   })
 })
 
@@ -554,7 +554,7 @@ describe("transports", () => {
 })
 
 describe("submarines", () => {
-  it("dives, burns 5 fuel a day submerged, and can then be hit only by Cruisers and Submarines", () => {
+  it("dives, burns 4 fuel a day submerged, and can then be hit only by Cruisers and Submarines", () => {
     let s = createGame(testMap())
     setTiles(s, "sea", [[3, 3], [4, 3], [5, 3], [6, 3], [7, 3]])
     setTiles(s, "shoal", [[2, 3]])
@@ -576,16 +576,16 @@ describe("submarines", () => {
     expect(attackTargets(s, battleship, battleship, false)).not.toContain(view())
     expect(attackTargets(s, cruiser, cruiser, false)).toContain(view())
 
-    // Cruiser 90 against the submerged Sub, which fires back at 1 shown HP: floor(25 × 1 × 100 / 1000) = 2.
+    // Cruiser 85 against the submerged Sub, which fires back at 2 shown HP: floor(50 × 2 × 100 / 1000) = 10.
     const { events } = apply(s, order(cruiser, [[4, 3]], { a: "attack", target: t(3, 3) }), [0, 0])
-    expect(events.filter((e) => e.e === "attacked").map((e) => e.e === "attacked" && e.damage)).toEqual([90, 2])
+    expect(events.filter((e) => e.e === "attacked").map((e) => e.e === "attacked" && e.damage)).toEqual([85, 10])
 
     view().submerged = false
     expect(attackTargets(s, tank, tank, false)).toContain(view())
     expect(attackTargets(s, battleship, battleship, false)).toContain(view())
     view().submerged = true
     s = endTurns(s, 1).state
-    expect(findUnit(s, sub.id)!.fuel).toBe(55)
+    expect(findUnit(s, sub.id)!.fuel).toBe(56)
   })
 })
 
@@ -613,10 +613,10 @@ describe("fog of war", () => {
     setTiles(s, "mountain", [[1, 3]])
     expect(ids(s, 0)).toContain(far.id)
     expect(ids(s, 0)).not.toContain(woodsFar.id)
-    // Only foot units get the Mountain bonus: a Light Tank there sees its own 3; a Scout's 5 still does not see into Woods.
-    expect(unitVisible(s, 0, far, vision({ ...s, units: [{ ...inf, type: "LTK" }] }, 0))).toBe(true)
+    // Only foot units get the Mountain bonus: a Flak Tank there sees its own 3; a Scout's 4 still does not see into Woods.
+    expect(unitVisible(s, 0, far, vision({ ...s, units: [{ ...inf, type: "FLK" }] }, 0))).toBe(true)
     expect(unitVisible(s, 0, woodsFar, vision({ ...s, units: [{ ...inf, type: "SCT" }] }, 0))).toBe(false)
-    expect(unitVisible(s, 0, near, vision({ ...s, units: [{ ...inf, type: "HTK" }] }, 0))).toBe(false) // HTK sees 1, no bonus
+    expect(unitVisible(s, 0, near, vision({ ...s, units: [{ ...inf, type: "RKT" }] }, 0))).toBe(false) // RKT sees 1, no bonus
 
     // Fog off: everything except submerged Submarines.
     const clear = { ...s, settings: { ...s.settings, fog: false } }
@@ -659,7 +659,7 @@ describe("fog of war", () => {
       { e: "moved", unit: tank.id, path: [t(1, 1), t(2, 1)] },
       { e: "ambushed", unit: tank.id, by: hidden.id },
     ])
-    expect(findUnit(state, tank.id)).toMatchObject({ col: 2, row: 1, ready: false, fuel: 69 })
+    expect(findUnit(state, tank.id)).toMatchObject({ col: 2, row: 1, ready: false, fuel: 59 })
     // Now next to it, the tank sees the ambusher.
     expect(ids(state, 0)).toContain(hidden.id)
 
@@ -994,10 +994,10 @@ describe("drones and doctrines", () => {
 
   // The worked examples table in 06-drones-and-doctrines.md: attack 50 is the jammed row.
   it.each([
-    ["DTM", "LTK", "plains", 100, 49, 57],
-    ["DTM", "LTK", "plains", 50, 24, 32],
-    ["BDR", "INF", "city", 100, 42, 48],
-    ["NDR", "BSH", "sea", 100, 70, 79],
+    ["DTM", "LTK", "plains", 100, 45, 53],
+    ["DTM", "LTK", "plains", 50, 22, 30],
+    ["BDR", "INF", "city", 100, 44, 51],
+    ["NDR", "BSH", "sea", 100, 80, 89],
     ["FLK", "BDR", "woods", 100, 120, 129],
   ])("worked example: %s against %s on %s at attack %i", (attacker, defender, terrain, attackTerm, luck0, luck9) => {
     const a = { type: attacker, hp: 100 }
@@ -1017,18 +1017,18 @@ describe("drones and doctrines", () => {
     const flak = place(s, "FLK", 0, 4, 1)
     const bomber = place(s, "BDR", 1, 5, 1) // over Woods
     const rolls = [0, 0]
-    expect(apply(s, attack(team, tank), rolls).events[0]).toMatchObject({ damage: 49 })
+    expect(apply(s, attack(team, tank), rolls).events[0]).toMatchObject({ damage: 45 })
     expect(apply(s, attack(flak, bomber), rolls).events[0]).toMatchObject({ damage: 120, hp: 0 })
     const strike = apply(s, attack(navy, battleship), [9, 9])
     expect(strike.events).toEqual([
-      { e: "attacked", attacker: navy.id, defender: battleship.id, damage: 79, hp: 21, counter: false },
+      { e: "attacked", attacker: navy.id, defender: battleship.id, damage: 89, hp: 11, counter: false },
       { e: "destroyed", unit: navy.id },
     ])
     expect(findUnit(strike.state, navy.id)).toBeUndefined()
     // The Jammer of the target's owner, 2 hexes from the target, halves the attack term.
     place(s, "JAM", 1, 6, 3)
-    expect(apply(s, attack(team, tank), rolls).events[0]).toMatchObject({ damage: 24 })
-    expect(apply(s, attack(team, tank), [9, 0]).events[0]).toMatchObject({ damage: 32 })
+    expect(apply(s, attack(team, tank), rolls).events[0]).toMatchObject({ damage: 22 })
+    expect(apply(s, attack(team, tank), [9, 0]).events[0]).toMatchObject({ damage: 30 })
   })
 
   it("jams only jammable attackers, only near the target owner's Jammer, and does not stack", () => {
@@ -1039,26 +1039,26 @@ describe("drones and doctrines", () => {
     const hit = (st: GameState, unit: Unit) => (apply(st, attack(unit, tank), [0, 0]).events[0] as { damage: number }).damage
     const far = place(s, "JAM", 1, 7, 3) // distance 3: out of radius
     expect(distance(far, tank)).toBe(3)
-    expect(hit(s, team)).toBe(49)
+    expect(hit(s, team)).toBe(45)
     place(s, "JAM", 0, 5, 3) // the attacker's own Jammer next to the target does nothing
-    expect(hit(s, team)).toBe(49)
+    expect(hit(s, team)).toBe(45)
     place(s, "JAM", 1, 6, 3)
     place(s, "JAM", 1, 4, 2)
-    expect(hit(s, team)).toBe(24) // two Jammers: still 50, not 25
+    expect(hit(s, team)).toBe(22) // two Jammers: still 50, not 25
     expect(distance(artillery, tank)).toBe(3)
-    expect(hit(s, artillery)).toBe(63) // Artillery is not jammable: 70 base on plains
+    expect(hit(s, artillery)).toBe(54) // Artillery is not jammable: 60 base on plains
   })
 
   it("jams a Bomber Drone's counterattack on a unit next to that unit's owner's Jammer", () => {
     const s = doctrineGame()
     const inf = place(s, "INF", 0, 2, 5)
     const bomber = place(s, "BDR", 1, 3, 5)
-    // Infantry hits the Bomber Drone for 30 (air: no stars), leaving it at 7 shown HP; it fires back with base 60.
+    // Infantry hits the Bomber Drone for 25 (air: no stars), leaving it at 8 shown HP; it fires back with base 55.
     const counter = (st: GameState) => apply(st, attack(inf, bomber), [0, 0]).events[1]
-    expect(counter(s)).toMatchObject({ attacker: bomber.id, counter: true, damage: 37 })
+    expect(counter(s)).toMatchObject({ attacker: bomber.id, counter: true, damage: 39 })
     place(s, "JAM", 0, 1, 5)
-    expect(counter(s)).toMatchObject({ attacker: bomber.id, counter: true, damage: 18 })
-    expect(damagePreview(s, inf, inf, bomber)!.counter).toEqual({ min: 18, max: 24 })
+    expect(counter(s)).toMatchObject({ attacker: bomber.id, counter: true, damage: 19 })
+    expect(damagePreview(s, inf, inf, bomber)!.counter).toEqual({ min: 17, max: 26 })
   })
 
   it("previews the unjammed value under fog when the Jammer is hidden, while the attack is jammed", () => {
@@ -1070,17 +1070,17 @@ describe("drones and doctrines", () => {
     const view = playerView(s, 0)
     expect(view.units.map((u) => u.id)).toContain(tank.id)
     expect(view.units.map((u) => u.id)).not.toContain(jammer.id)
-    expect(damagePreview(view, team, team, tank)).toMatchObject({ min: 49, max: 57, counter: null })
+    expect(damagePreview(view, team, team, tank)).toMatchObject({ min: 45, max: 53, counter: null })
     const before = s
     const { state, events } = apply(s, attack(team, tank), [0, 0])
-    expect(events).toEqual([{ e: "attacked", attacker: team.id, defender: tank.id, damage: 24, hp: 76, counter: false }])
+    expect(events).toEqual([{ e: "attacked", attacker: team.id, defender: tank.id, damage: 22, hp: 78, counter: false }])
     // Nothing the attacker receives names or shows the Jammer.
     const seen = eventsFor(before, state, events, 0)
     expect(seen.some((e) => Object.values(e).includes(jammer.id))).toBe(false)
     expect(playerView(state, 0).units.map((u) => u.id)).not.toContain(jammer.id)
     // Once the attacker sees the Jammer, the preview shows the jammed value.
     place(s, "RDR", 0, 4, 1)
-    expect(damagePreview(playerView(s, 0), team, team, tank)).toMatchObject({ min: 24, max: 32 })
+    expect(damagePreview(playerView(s, 0), team, team, tank)).toMatchObject({ min: 22, max: 30 })
   })
 
   it("removes a Naval Drone after its attack, routing its owner only if it was the last unit, and never counterattacks with one", () => {
@@ -1094,7 +1094,7 @@ describe("drones and doctrines", () => {
     place(s, "INF", 0, 0, 6)
     const more = apply(s, attack(navy, cruiser), [0, 0])
     expect(more.events).toEqual([
-      { e: "attacked", attacker: navy.id, defender: cruiser.id, damage: 35, hp: 65, counter: false },
+      { e: "attacked", attacker: navy.id, defender: cruiser.id, damage: 65, hp: 35, counter: false },
       { e: "destroyed", unit: navy.id },
     ])
     expect(more.state.players[0].alive).toBe(true)
@@ -1176,10 +1176,10 @@ describe("drones and doctrines", () => {
 
   it("shows what a Recon Drone sees under fog and lets indirect units fire at it, and never hides drones in Woods", () => {
     const s = createGame(testMap(), { fog: true, unitSet: "doctrines", doctrines: ["drone", "conventional"] })
-    setTiles(s, "woods", [[4, 3]])
-    const artillery = place(s, "ART", 0, 1, 3) // vision 1
-    const target = place(s, "INF", 1, 3, 3) // distance 2
-    const bomber = place(s, "BDR", 1, 4, 3) // distance 3, Woods
+    setTiles(s, "woods", [[3, 4]])
+    const artillery = place(s, "ART", 0, 0, 3) // vision 2
+    const target = place(s, "INF", 1, 3, 3) // distance 3
+    const bomber = place(s, "BDR", 1, 3, 4) // distance 3, Woods
     expect(attackTargets(playerView(s, 0), artillery, artillery, false)).toEqual([])
     place(s, "RDR", 0, 1, 6)
     const view = playerView(s, 0)

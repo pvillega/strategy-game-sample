@@ -62,14 +62,14 @@ The army that moves first captures and builds first, and on a symmetric map that
 | Warbits (2016, iOS) | Imitator | Stated aim was an Advance Wars-like for mobile. |
 | Tiny Metal (2017) | Imitator | Advance Wars named as a key influence. |
 | Wargroove (Chucklefish, 2019) | Imitator | Fantasy setting, commanders, online multiplayer, map and campaign editor. |
-| Advance Wars By Web (AWBW) | Fan implementation | Browser-based, turn-by-turn online play of Advance Wars rules with configurable settings, timers, and a map editor. The closest existing thing to this project and the source of our numbers. |
+| Advance Wars By Web (AWBW) | Fan implementation | Browser-based, turn-by-turn online play of Advance Wars rules with configurable settings, timers, and a map editor. The closest existing thing to this project and the source of the rule structure we follow. |
 | Athena Crisis (Nakazawa Tech) | Imitator, open core | TypeScript, runs in the browser. The engine source is MIT licensed; its README says the campaign, multiplayer, art, music, and content are not open source. |
 | Commander Wars | Open-source clone | C++ desktop Advance Wars clone, LGPL-3.0. |
 
 ## What this means for our design
 
-- The Advance Wars rule set is the one to copy: it is the most refined version, it is documented down to the damage table, and it has years of online play behind it.
-- The Game Boy Wars grid can carry those rules. English Wikipedia says the Game Boy games kept the Famicom Wars rules and changed only the grid. Numbers tuned for squares still need a playtest pass on six directions.
+- The Advance Wars rule set is the one to follow: it is the most refined version, it is documented in detail, and it has years of online play behind it. The game takes its structure (capture, funds, production, the combat formula); the unit numbers, terrain values, and damage table are this project's own (`03-data-tables.md`).
+- The Game Boy Wars grid can carry those rules. English Wikipedia says the Game Boy games kept the Famicom Wars rules and changed only the grid. The v1 numbers, set for hexes, still need a playtest pass.
 - Factions can be cosmetic, as they were in every game before COs. Japanese Wikipedia notes one built-in asymmetry in the early games: Red Star always moves first, and the Moon army starts with slightly more captured territory.
 - COs, weather, unit levels, and materials are each a later addition to a game that worked without them. They can all wait.
 - Play-by-turn over the web with a per-turn timer is a proven format (AWBW).

@@ -90,7 +90,7 @@ describe("matches", () => {
   it("rolls luck on the server and records the rolls in the log", async () => {
     const { matchId, tokens } = await createMatch()
     // Put a seat 0 Heavy Tank next to seat 1's Infantry.
-    await editState(matchId, (s) => void s.units.push({ id: 9, type: "HTK", owner: 0, col: 14, row: 10, hp: 100, fuel: 70, ammo: 9, ready: true }))
+    await editState(matchId, (s) => void s.units.push({ id: 9, type: "HTK", owner: 0, col: 14, row: 10, hp: 100, fuel: 50, ammo: 6, ready: true }))
     const red = await seat(matchId, tokens[0])
     red.c.command(1, { c: "order", unit: 9, path: [{ col: 14, row: 10 }], action: { a: "attack", target: { col: 14, row: 11 } } })
     const ev = await red.c.next("events")
@@ -100,8 +100,8 @@ describe("matches", () => {
     const rolls = JSON.parse(log[0].rolls as string) as number[]
     expect(rolls).toHaveLength(2)
     for (const r of rolls) expect(r).toBeGreaterThanOrEqual(0), expect(r).toBeLessThanOrEqual(9)
-    // HTK's machine gun (105) against full-HP INF on road (no stars): floor((105 + luck) × 10 × 100 / 1000); the event reports the uncapped damage.
-    expect(hit.e === "attacked" && hit.damage).toBe(105 + rolls[0])
+    // HTK's machine gun (85) against full-HP INF on road (no stars): floor((85 + luck) × 10 × 100 / 1000).
+    expect(hit.e === "attacked" && hit.damage).toBe(85 + rolls[0])
     expect(JSON.parse(log[0].command as string).action.a).toBe("attack")
   })
 })
@@ -198,7 +198,7 @@ describe("milestone 3 rules online", () => {
     const { matchId, tokens } = await createMatch({ type: "live", turnSeconds: 180 })
     // Blue's only unit is a Fighter with 1 fuel; its daily upkeep crashes it when Blue's turn starts.
     await editState(matchId, (s) => {
-      s.units = [{ id: 9, type: "FTR", owner: 1, col: 14, row: 10, hp: 100, fuel: 1, ammo: 9, ready: true }]
+      s.units = [{ id: 9, type: "FTR", owner: 1, col: 14, row: 10, hp: 100, fuel: 1, ammo: 6, ready: true }]
     })
     const red = await seat(matchId, tokens[0])
     const blue = await seat(matchId, tokens[1])
